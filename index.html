@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1311">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Töltsd fel a túrád nyomvonalát, és pár perc alatt látványos 3D videó lesz belőle. Minden a gépeden készül.">
+<meta name="author" content="KABAI S.R.L.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Túra 3D — GPS-nyomvonalból 3D videó">
+<meta property="og:description" content="Töltsd fel a túrád GPX- vagy KML-fájlját, és pár perc alatt látványos 3D videó lesz belőle. Ingyenes, minden a gépeden készül.">
+<meta property="og:locale" content="hu_HU">
+<title>Túra 3D</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230e1311'/%3E%3Cpath d='M2.5 19.5 8.5 9.5l3.6 5.4 2.6-3.6 6.8 8.2Z' fill='%23f3f1ea'/%3E%3Ccircle cx='17.5' cy='5.5' r='2.4' fill='%23ff5a1f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- Icon sprite: every UI icon is an inline SVG symbol (no emoji in the interface). -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M2.5 19.5 8.5 9.5l3.6 5.4 2.6-3.6 6.8 8.2Z" fill="currentColor" opacity=".28"/><path d="M2.5 19.5 8.5 9.5l3.6 5.4 2.6-3.6 6.8 8.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="17.5" cy="5.5" r="2.4" fill="var(--accent)"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4.5M7.5 9 12 4.5 16.5 9M4.5 14.5v3.5A2 2 0 0 0 6.5 20h11a2 2 0 0 0 2-2v-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 3.5H7A2 2 0 0 0 5 5.5v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9Zm0 0V9H19M8.5 15.5l2.5-3 2 2 2.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4.5 3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5Zm0 0v13m6-11v13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.2c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.8 12 2.2 2.2 4.2-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6Z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11m0-11-11 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7.5h9m4 0h3M4 16.5h3m4 0h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="7.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="16.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="m16 10.5 4.2-2.6a.5.5 0 0 1 .8.4v7.4a.5.5 0 0 1-.8.4L16 13.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.5V3.8M8.2 7.4 12 3.6l3.8 3.8M8.5 10.5h-2a1.5 1.5 0 0 0-1.5 1.5v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5h-2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5.5M12 7.8v.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.4 2.9 17.5A2 2 0 0 0 4.6 20.5h14.8a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5v4.5m0 2.6v.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 2.5v3m0 13v3M2.5 12h3m13 0h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></symbol>
+  <!-- Activity icons (the emoji glyph is used only inside the map marker). -->
+  <symbol id="i-horse" viewBox="0 0 24 24"><path d="M6.2 21c-.9-3.6-.9-7.6 1-10.9l1.2-6.6 2.4 3.2c3.4.3 6.6 2.7 8.6 6.9l.7 1.6c.4 1-.2 2-1.2 2.1l-2.6.2-3.1-1.7c-.7 1.7-.3 3.4.8 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.4 3.5 6 7.2c-.7 1.2-1.1 2.4-1.2 3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="13.6" cy="9.6" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-hike" viewBox="0 0 24 24"><path d="M7.5 3.5H12v6.4l5.6 2.3a3.2 3.2 0 0 1 2 3V17.5H4.5V6.5a3 3 0 0 1 3-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4.5 17.5v2.8h15.1v-2.8M8 7h4M8 10h4M14.5 11.2 13 13.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="5.8" cy="15.8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18.2" cy="15.8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.8 15.8 9.3 8.8h6.4l2.5 7M9.3 8.8l3.2 7h-6.7M15.7 8.8l-1-3h2.3M8 6.2h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8" opacity=".45"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+  <!-- Camera style icons. -->
+  <symbol id="i-cam-film" viewBox="0 0 24 24"><path d="M3.5 19c3.2 0 4-5 7.5-5s3.6-6.5 9.5-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="11" cy="14" r="2.4" fill="currentColor"/><path d="M5 9.5 8.5 6l2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/></symbol>
+  <symbol id="i-cam-bird" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.5 16c2.5-.3 3.2-5 6-5.2S15.8 8.6 17.5 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12.5" cy="10.8" r="1.8" fill="currentColor"/></symbol>
+  <symbol id="i-cam-orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="13" rx="8.5" ry="4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.4"/><path d="m17.5 7.2 2.8 1.6-1.8 2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12.6" r="2.4" fill="currentColor"/></symbol>
+  <symbol id="i-sat" viewBox="0 0 24 24"><path d="M3.5 17.5 9 10l3.5 4.5 2.5-3 5.5 6.5Z" fill="currentColor" opacity=".3"/><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 17.5 9 10l3.5 4.5 2.5-3 5.5 6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-topo" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 15.5c1.5-3 3.5-4.5 5.5-4.5s3.5 1.5 4.5 4.5M9.5 15.5c.8-1.6 1.8-2.4 3-2.4s2.1.8 2.6 2.4M6.5 9h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+</svg>
+
+<noscript><p class="noscript">A Túra 3D működéséhez be kell kapcsolni a JavaScriptet a böngészőben.</p></noscript>
+
+<!-- 1. Start screen -->
+<main id="start" class="start" aria-labelledby="startTitle">
+  <div id="bgmap" class="bgmap" aria-hidden="true"></div>
+  <div class="start-shade" aria-hidden="true"></div>
+
+  <section class="start-card">
+    <div class="brand">
+      <svg class="brand-mark"><use href="#i-logo"/></svg>
+      <h1 id="startTitle">Túra 3D</h1>
+    </div>
+    <p class="promise">Töltsd fel a túrád nyomvonalát, és pár perc alatt látványos 3D videó lesz belőle.</p>
+
+    <div id="drop" class="dropzone">
+      <svg class="dropzone-icon" aria-hidden="true"><use href="#i-upload"/></svg>
+      <p class="dropzone-title">Húzd ide a túrád fájlját</p>
+      <p class="dropzone-sub">GPX, KML vagy KMZ fájl, például a Guru Mapsből, a Stravából vagy a Garminból</p>
+      <button id="pickBtn" type="button" class="btn btn-primary btn-lg"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Fájl kiválasztása</button>
+    </div>
+
+    <div id="startStatus" class="status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="startStatusText"></span></div>
+    <p id="startError" class="start-error" role="alert" hidden></p>
+
+    <button id="sampleBtn" type="button" class="btn btn-quiet btn-block"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Kipróbálom egy minta túrával</button>
+
+    <p class="trust"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span>A fájlod nem töltődik fel sehova, minden a gépeden készül.</span></p>
+
+    <details class="howto">
+      <summary><svg class="ic chev" aria-hidden="true"><use href="#i-chevron"/></svg>Hogyan mentem ki a Guru Mapsből?</summary>
+      <ol>
+        <li>Nyisd meg az útvonalat a Guru Mapsben.</li>
+        <li>Koppints a <b>Megosztás</b> vagy <b>Exportálás</b> gombra.</li>
+        <li>Válaszd a <b>KML</b> vagy a <b>GPX</b> formátumot.</li>
+        <li>Mentsd el, vagy küldd el magadnak (e-mailben, üzenetben), aztán itt válaszd ki.</li>
+      </ol>
+    </details>
+    <details class="howto">
+      <summary><svg class="ic chev" aria-hidden="true"><use href="#i-chevron"/></svg>Más appot használsz?</summary>
+      <ul>
+        <li><b>Strava:</b> számítógépen nyisd meg a tevékenységet, a <b>…</b> menüben válaszd a <b>GPX exportálása</b> lehetőséget.</li>
+        <li><b>Garmin Connect:</b> a tevékenységnél a fogaskerék menüben <b>Exportálás GPX-be</b>.</li>
+        <li><b>Komoot:</b> a túránál <b>Letöltés</b> → <b>GPX</b>.</li>
+        <li>A legtöbb túra- és sportapp tud GPX-et menteni a megosztás vagy exportálás menüben.</li>
+      </ul>
+    </details>
+  </section>
+
+  <footer class="start-foot">
+    <p class="credit">Fejlesztette: <a href="https://kabai.ro" target="_blank" rel="noopener">KABAI S.R.L.</a> · <a href="mailto:mail@kabai.ro?subject=T%C3%BAra%203D">mail@kabai.ro</a></p>
+    <button type="button" class="linkbtn" data-open-about>Névjegy és licencek</button>
+    <p id="bgAttrib" class="attrib"></p>
+  </footer>
+</main>
+
+<!-- 3. Editor -->
+<div id="editor" class="editor" hidden>
+  <header class="topbar">
+    <div class="brand brand-small">
+      <svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+      <span class="brand-name">Túra 3D</span>
+    </div>
+    <p id="fileLabel" class="file-label"></p>
+    <button id="newFileBtn" type="button" class="btn btn-quiet btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Másik fájl</button>
+  </header>
+
+  <section id="stageArea" class="stage" aria-label="Előnézet">
+    <div id="frame" class="frame">
+      <div id="pmap" class="pmap"></div>
+      <canvas id="hudCanvas" class="hud" aria-hidden="true"></canvas>
+      <div id="freePill" class="free-pill" hidden>
+        <span>Szabadon nézelődsz</span>
+        <button id="followBtn" type="button" class="btn btn-sm btn-light"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg>Vissza a követéshez</button>
+      </div>
+      <div id="stageStatus" class="stage-status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="stageStatusText"></span></div>
+    </div>
+  </section>
+
+  <section class="transport" aria-label="Lejátszás">
+    <button id="playBtn" type="button" class="play" aria-label="Lejátszás" aria-keyshortcuts="Space"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+    <p class="time" aria-hidden="true"><span id="tCur">0:00</span><span class="time-sep">/</span><span id="tTot">0:00</span></p>
+    <div id="scrubWrap" class="scrub">
+      <canvas id="scrub" class="scrub-canvas" role="slider" tabindex="0" aria-label="Hol tart a videó" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+      <div id="trimA" class="trim trim-a" role="slider" tabindex="0" aria-label="Eleje: innen indul a videó" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="trim-grip"></span><span class="trim-tag">Eleje</span></div>
+      <div id="trimB" class="trim trim-b" role="slider" tabindex="0" aria-label="Vége: itt ér véget a videó" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="trim-grip"></span><span class="trim-tag">Vége</span></div>
+    </div>
+  </section>
+
+  <div class="actions">
+    <button id="sheetBtn" type="button" class="btn btn-quiet btn-lg sheet-btn" aria-controls="panel" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>Beállítások</button>
+    <button id="makeBtn" type="button" class="btn btn-primary btn-lg make-btn"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg>Videó készítése</button>
+  </div>
+
+  <div id="sheetBackdrop" class="sheet-backdrop" hidden></div>
+
+  <aside id="panel" class="panel" aria-labelledby="panelTitle">
+    <div id="sheetHead" class="sheet-head">
+      <span class="sheet-handle" aria-hidden="true"></span>
+      <h2 id="panelTitle">Beállítások</h2>
+      <button id="sheetClose" type="button" class="icon-btn" aria-label="Beállítások bezárása"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+
+    <div class="panel-scroll">
+      <section class="sec" aria-labelledby="secRoute">
+        <h3 id="secRoute">Útvonal</h3>
+        <label class="field">
+          <span class="field-label">A videó címe</span>
+          <input id="titleInput" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+        </label>
+        <p id="dateLine" class="muted small"></p>
+        <dl id="stats" class="stats"></dl>
+        <p id="eleNote" class="note" hidden><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>A magasságot a domborzati térképből számoltuk, mert a fájlban nem volt.</span></p>
+        <p id="untimedNote" class="note" hidden><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>Ebben az útvonalban nincs időadat, ezért a pont egyenletes tempóban halad; az óra és a sebesség nem látszik.</span></p>
+        <div id="trackBox" class="track-box" hidden>
+          <p class="field-label">Szakaszok a fájlban</p>
+          <p class="muted small">A bejelölt szakaszok egy videóba kerülnek, időrendben.</p>
+          <ul id="trackList" class="track-list"></ul>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="secVideo">
+        <h3 id="secVideo">Videó</h3>
+        <fieldset class="group">
+          <legend class="field-label">Hova készül?</legend>
+          <div id="formatTiles" class="tiles tiles-2"></div>
+        </fieldset>
+        <fieldset class="group">
+          <legend class="field-label">Milyen hosszú legyen?</legend>
+          <div id="durationTiles" class="tiles tiles-3"></div>
+        </fieldset>
+      </section>
+
+      <section class="sec" aria-labelledby="secLook">
+        <h3 id="secLook">Kinézet</h3>
+        <fieldset class="group">
+          <legend class="field-label">Az útvonal színe</legend>
+          <div id="colorTiles" class="swatches"></div>
+        </fieldset>
+        <fieldset class="group">
+          <legend class="field-label">Jel a ponton</legend>
+          <div id="iconTiles" class="tiles tiles-4"></div>
+        </fieldset>
+        <fieldset class="group">
+          <legend class="field-label">Kamera</legend>
+          <div id="cameraTiles" class="tiles tiles-1"></div>
+        </fieldset>
+        <fieldset class="group">
+          <legend class="field-label">Térkép</legend>
+          <div id="imageryTiles" class="tiles tiles-2"></div>
+        </fieldset>
+        <div id="labelsToggle"></div>
+      </section>
+
+      <section class="sec" aria-labelledby="secData">
+        <h3 id="secData">Adatok a videón</h3>
+        <div id="showToggles" class="toggle-list"></div>
+      </section>
+
+      <section id="stopsSec" class="sec" aria-labelledby="secStops" hidden>
+        <h3 id="secStops">Megállók</h3>
+        <p class="muted small">Koppints egy megállóra, és odaugrik az előnézet.</p>
+        <ul id="stopList" class="stop-list"></ul>
+      </section>
+
+      <section class="sec">
+        <details id="advanced" class="advanced">
+          <summary><svg class="ic chev" aria-hidden="true"><use href="#i-chevron"/></svg>Haladó beállítások</summary>
+          <div class="adv-body">
+            <label class="field">
+              <span class="field-row"><span class="field-label">A videó hossza pontosan</span><output id="durOut" class="out"></output></span>
+              <input id="durRange" type="range" min="10" max="180" step="5">
+            </label>
+            <label class="field">
+              <span class="field-row"><span class="field-label">Domborzat kiemelése</span><output id="exOut" class="out"></output></span>
+              <input id="exRange" type="range" min="1" max="2.5" step="0.1">
+            </label>
+            <div id="advToggles" class="toggle-list"></div>
+            <fieldset class="group">
+              <legend class="field-label">Képkocka másodpercenként</legend>
+              <div id="fpsTiles" class="tiles tiles-2"></div>
+            </fieldset>
+            <fieldset id="scaleGroup" class="group">
+              <legend class="field-label">Felbontás</legend>
+              <div id="scaleTiles" class="tiles tiles-2"></div>
+            </fieldset>
+            <label class="field">
+              <span class="field-label">Időzóna (az óra a videón)</span>
+              <select id="tzSelect"></select>
+            </label>
+          </div>
+        </details>
+      </section>
+
+      <footer class="panel-foot">
+        <p class="credit">Fejlesztette: <a href="https://kabai.ro" target="_blank" rel="noopener">KABAI S.R.L.</a> · <a href="mailto:mail@kabai.ro?subject=T%C3%BAra%203D">mail@kabai.ro</a></p>
+        <button type="button" class="linkbtn" data-open-about>Névjegy és licencek</button>
+      </footer>
+    </div>
+  </aside>
+</div>
+
+<!-- 4. Export dialog -->
+<dialog id="exportDlg" class="dlg dlg-export" aria-labelledby="exTitle">
+  <div class="dlg-head">
+    <div>
+      <h2 id="exTitle">Videó készül</h2>
+      <p id="exMeta" class="muted small"></p>
+    </div>
+    <button id="exClose" type="button" class="icon-btn" aria-label="Bezárás" data-when="done error"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+
+  <div class="ex-media">
+    <div id="exThumb" class="ex-thumb" data-when="render"></div>
+    <video id="exVideo" class="ex-video" controls playsinline data-when="done"></video>
+  </div>
+
+  <div class="ex-body" data-when="render">
+    <div id="exBar" class="bar" role="progressbar" aria-labelledby="exStatus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="exBarFill" class="bar-fill"></span></div>
+    <p id="exStatus" class="ex-status">Térkép előkészítése…</p>
+    <p class="muted small">Ne zárd be ezt a lapot. A képernyő ébren marad, amíg elkészül.</p>
+    <p id="exMobileNote" class="muted small" hidden>Ne válts másik appra, amíg készül a videó.</p>
+    <p id="exBgWarn" class="note note-warn" hidden><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Amíg másik lapon voltál, lassabban haladt. Maradj ezen a lapon, amíg elkészül.</span></p>
+  </div>
+
+  <div class="ex-body" data-when="done">
+    <p class="ex-file"><span id="exFileName" class="ex-file-name"></span><span id="exFileMeta" class="muted"></span></p>
+    <ul id="exNotes" class="ex-notes"></ul>
+  </div>
+
+  <div class="ex-body" data-when="error">
+    <p class="note note-err"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span id="exError"></span></p>
+  </div>
+
+  <div class="dlg-actions">
+    <button id="exCancel" type="button" class="btn btn-quiet" data-when="render">Mégse</button>
+    <button id="exNew" type="button" class="btn btn-quiet" data-when="done"><svg class="ic" aria-hidden="true"><use href="#i-restart"/></svg>Új videó</button>
+    <button id="exShare" type="button" class="btn btn-quiet" data-when="done"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>Megosztás</button>
+    <a id="exDownload" class="btn btn-primary" data-when="done" href="#" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Letöltés</a>
+    <button id="exErrClose" type="button" class="btn btn-quiet" data-when="error">Bezárás</button>
+    <button id="exRetry" type="button" class="btn btn-primary" data-when="error"><svg class="ic" aria-hidden="true"><use href="#i-restart"/></svg>Újra</button>
+  </div>
+</dialog>
+
+<!-- About / licences -->
+<dialog id="aboutDlg" class="dlg dlg-about" aria-labelledby="aboutTitle">
+  <div class="dlg-head">
+    <h2 id="aboutTitle">Névjegy és licencek</h2>
+    <button type="button" class="icon-btn" aria-label="Bezárás" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="about-body">
+    <p>A <b>Túra 3D</b> a GPS-nyomvonaladból 3D videót készít. Minden a böngésződben történik: a fájlod nem kerül fel semmilyen szerverre. A térképképeket és a domborzatot az alábbi szolgáltatóktól tölti le.</p>
+    <p class="muted">Ingyenes, szabadon használható. <span id="aboutVersion"></span></p>
+    <h3>Fejlesztő és kapcsolat</h3>
+    <p><b>KABAI S.R.L.</b> · Székelyudvarhely, Románia<br>
+      <a href="https://kabai.ro" target="_blank" rel="noopener">kabai.ro</a> · <a href="mailto:mail@kabai.ro?subject=T%C3%BAra%203D">mail@kabai.ro</a><br>
+      <span class="muted">Hibát találtál, vagy ötleted van? Írj nekünk bátran.</span></p>
+    <h3>Térkép és domborzat</h3>
+    <ul>
+      <li>Részletes műholdkép és helynevek: Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> (Esri, Vantor, Earthstar Geographics, GIS User Community; feliratok: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap-közreműködők)</li>
+      <li>Szabad műholdkép (ha a részletes nem érhető el): <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless 2016</a>, EOX IT Services GmbH, CC BY 4.0 (módosított Copernicus Sentinel-adatok, 2016)</li>
+      <li>Turistatérkép: Térképadatok © OpenStreetMap-közreműködők, SRTM · Stílus: © OpenTopoMap (CC-BY-SA)</li>
+      <li>Domborzat: Mapzen Terrain Tiles az AWS-en — USGS (3DEP, SRTM, GMTED2010), EU-DEM (Copernicus, az Európai Unió finanszírozásával), NOAA ETOPO1 és további nemzeti források</li>
+      <li>Betűkészlet a térképfeliratokhoz: OpenFreeMap (Noto Sans, OFL)</li>
+    </ul>
+    <h3>Felhasznált programok</h3>
+    <ul>
+      <li>MapLibre GL JS 5.20.2 — BSD-3-Clause licenc</li>
+      <li>Mediabunny 1.66.5 — Mozilla Public License 2.0</li>
+      <li>JSZip 3.10.1 — MIT licenc</li>
+      <li>Barlow és Barlow Semi Condensed betűtípus (Jeremy Tribby) — SIL Open Font License 1.1</li>
+    </ul>
+  </div>
+  <div class="dlg-actions">
+    <button type="button" class="btn btn-quiet" data-close>Bezárás</button>
+  </div>
+</dialog>
+
+<div id="dropOverlay" class="drop-overlay" hidden>
+  <div class="drop-overlay-inner">
+    <svg aria-hidden="true"><use href="#i-upload"/></svg>
+    <p>Engedd el, és már készül is az előnézet</p>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite" aria-relevant="additions"></div>
+
+<input id="fileInput" class="visually-hidden" type="file" accept=".gpx,.kml,.kmz,.tcx" tabindex="-1" aria-hidden="true">
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/sample.js"></script>
+<script src="js/parse.js"></script>
+<script src="js/track.js"></script>
+<script src="js/director.js"></script>
+<script src="js/mapview.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/export.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
