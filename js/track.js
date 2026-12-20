@@ -345,6 +345,28 @@
     return d;
   }
 
+  // Display smoothing of the path: a Gaussian over distance along the track (sigma ~6 m), never across
+  // segment breaks. GPS fixes wander a few metres; drawn raw, the line zigzags and the dot shivers sideways.
+  // Distance-based (not index-based), so a sparse logger's corners are not cut. Ends of a segment stay put.
+  const PATH_SIGMA = 6;
+  function smoothPath(lat, lon, seg) {
+    const n = lat.length, d = cumulativeDistance(lat, lon, seg);
+    const oLat = Float64Array.from(lat), oLon = Float64Array.from(lon);
+    const R = 3 * PATH_SIGMA, k2 = 1 / (2 * PATH_SIGMA * PATH_SIGMA);
+    let s0 = 0;
+    for (let i = 0; i < n; i++) {
+      if (i > 0 && seg[i]) s0 = i;
+      let e = i;
+      while (e + 1 < n && !seg[e + 1]) e++;
+      if (i === s0 || i === e) continue;
+      let w = 0, a = 0, o = 0;
+      for (let k = i; k >= s0 && i - k <= 300 && d[i] - d[k] <= R; k--) { const x = Math.exp(-((d[i] - d[k]) ** 2) * k2); w += x; a += x * lat[k]; o += x * lon[k]; }
+      for (let k = i + 1; k <= e && k - i <= 300 && d[k] - d[i] <= R; k++) { const x = Math.exp(-((d[k] - d[i]) ** 2) * k2); w += x; a += x * lat[k]; o += x * lon[k]; }
+      oLat[i] = a / w; oLon[i] = o / w;
+    }
+    return { lat: oLat, lon: oLon };
+  }
+
   function smoothedSpeed(t, d, seg) {
     const n = t.length, raw = new Float64Array(n);
     const segStart = new Int32Array(n), segEnd = new Int32Array(n);
@@ -567,8 +589,8 @@
     const n = M.lon.length;
     if (n < 2) throw new T3.UserError('Ebben az útvonalban túl kevés használható pont van.');
 
-    const lon = Float64Array.from(M.lon), lat = Float64Array.from(M.lat);
     const seg = Uint8Array.from(M.seg);
+    const { lat, lon } = smoothPath(Float64Array.from(M.lat), Float64Array.from(M.lon), seg);
     const t0 = timed ? M.t[0] : null;
     const t = timed ? Float64Array.from(M.t, (x) => (x - t0) / 1000) : null;
     const d = cumulativeDistance(lat, lon, seg);

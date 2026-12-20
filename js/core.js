@@ -531,10 +531,10 @@
   ]);
 
   T3.ICONS = deepFreeze([
+    { id: 'dot', name: 'Pont', glyph: null },
     { id: 'horse', name: 'Ló', glyph: '🐎' },
     { id: 'hike', name: 'Gyalog', glyph: '🥾' },
     { id: 'bike', name: 'Bicikli', glyph: '🚲' },
-    { id: 'dot', name: 'Pont', glyph: null },
   ]);
 
   T3.FORMATS = deepFreeze([
@@ -556,7 +556,7 @@
     fps: 30,
     scale: 1, // 2 = 4K-ish (advanced)
     color: 'orange',
-    icon: 'horse',
+    icon: 'dot', // a plain dot by default; the emoji badge only if picked
     camera: 'film', // 'film' | 'bird' | 'orbit'
     imagery: 'sat', // 'sat' | 'topo'
     labels: false,

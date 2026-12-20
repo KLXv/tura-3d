@@ -216,7 +216,7 @@
     if (oneOf(saved.fps, [30, 60])) s.fps = saved.fps;
     if (oneOf(saved.scale, [1, 2])) s.scale = ALLOW_4K ? saved.scale : 1;
     if (oneOf(saved.color, T3.COLORS.map((c) => c.id))) s.color = saved.color;
-    if (oneOf(saved.icon, T3.ICONS.map((c) => c.id))) s.icon = saved.icon;
+    if (saved.iconPicked && oneOf(saved.icon, T3.ICONS.map((c) => c.id))) { s.icon = saved.icon; s.iconPicked = true; } // older saves carry the old emoji default
     if (oneOf(saved.camera, CAMERAS.map((c) => c.id))) s.camera = saved.camera;
     if (oneOf(saved.imagery, IMAGERY.map((c) => c.id))) s.imagery = saved.imagery;
     if (Number.isFinite(saved.exaggeration)) s.exaggeration = clamp(saved.exaggeration, 1, 2.5);
@@ -981,7 +981,7 @@
       colors.append(lab);
     }
 
-    radioTiles($('iconTiles'), 'icon', T3.ICONS, st.icon, (id) => setSetting('icon', id), (body, it) => {
+    radioTiles($('iconTiles'), 'icon', T3.ICONS, st.icon, (id) => { S.settings.iconPicked = true; setSetting('icon', id); }, (body, it) => {
       body.classList.add('tile-center');
       body.append(icon(ICON_SYMBOLS[it.id] || 'i-dot', 'ic ic-lg'), el('span', 'tile-name', it.name));
     });

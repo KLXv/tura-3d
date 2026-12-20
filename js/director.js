@@ -444,16 +444,17 @@
       if (f >= 1) { i += 1; f = 0; }
       let lon = this._interp(tr.lon, i, f), lat = this._interp(tr.lat, i, f);
       const j = i < n - 1 ? this.stopOf[i] : -1;
+      let g = 0;
       if (j >= 0) {
         const st = this.stops[j], v0 = Va[st.a], v1 = Va[st.b];
         if (v1 > v0) {
           const E = T3.ease, q = (V - v0) / (v1 - v0);
-          const g = E.smoothstep(0, 0.2, q) * (1 - E.smoothstep(0.8, 1, q));
+          g = E.smoothstep(0, 0.2, q) * (1 - E.smoothstep(0.8, 1, q));
           lon += (st.lon - lon) * g;
           lat += (st.lat - lat) * g;
         }
       }
-      return { i, f, lon, lat, stop: j };
+      return { i, f, lon, lat, stop: j, g };
     }
 
     // Route position at cumulative distance x (last point at that distance on plateaus).
@@ -463,6 +464,16 @@
       const i = segIndex(tr.d, n, x);
       const span = tr.d[i + 1] - tr.d[i];
       const f = span > 0 ? clamp((x - tr.d[i]) / span, 0, 1) : 1;
+      return { lat: this._interp(tr.lat, i, f), lon: this._interp(tr.lon, i, f) };
+    }
+
+    // Route position at ungated geometric distance x (see _buildBody).
+    _atGeo(x) {
+      const tr = this.track, dg = this._dg, n = this.n;
+      x = clamp(x, 0, dg[n - 1]);
+      const i = segIndex(dg, n, x);
+      const span = dg[i + 1] - dg[i];
+      const f = span > 0 ? clamp((x - dg[i]) / span, 0, 1) : 1;
       return { lat: this._interp(tr.lat, i, f), lon: this._interp(tr.lon, i, f) };
     }
 
@@ -523,11 +534,20 @@
       u[K - 1] = B;
 
       const V = new Float64Array(K), prog = new Float64Array(K), stopK = new Int32Array(K);
+      // Ungated geometric distance: tr.d moves in ≥3 m jumps (stats gate), which made the dot surge/stall.
+      const dg = (this._dg = new Float64Array(this.n)), RADM = Math.PI / 180;
+      for (let i = 1; i < this.n; i++) {
+        if (tr.seg[i]) { dg[i] = dg[i - 1]; continue; }
+        const ky = 111320, kx = ky * Math.cos(tr.lat[i] * RADM);
+        dg[i] = dg[i - 1] + Math.hypot((tr.lon[i] - tr.lon[i - 1]) * kx, (tr.lat[i] - tr.lat[i - 1]) * ky);
+      }
+      const progG = new Float64Array(K);
       const ax = new Float64Array(K), ay = new Float64Array(K), dlat = new Float64Array(K);
       for (let k = 0; k < K; k++) {
         V[k] = k === 0 ? 0 : k === K - 1 ? this.P.Vtot : this._VofU(u[k]);
         const p = this._atV(V[k]);
         prog[k] = this._interp(tr.d, p.i, p.f);
+        progG[k] = this._interp(dg, p.i, p.f);
         stopK[k] = p.stop;
         ax[k] = mercX(p.lon); ay[k] = mercY(p.lat); dlat[k] = p.lat;
       }
@@ -567,6 +587,24 @@
         }
         sx[k] = wx / ws; sy[k] = wy / ws;
       }
+      // Dot progress: same zero-lag Gaussian over the along-route distance. Per-fix speed noise made the
+      // dot surge and brake every frame against the smooth camera (a visible shiver); a scalar distance
+      // smoothed this way keeps the dot exactly on the line.
+      const smooth1 = (src) => {
+        const out = new Float64Array(K);
+        for (let k = 0; k < K; k++) {
+          let wp = 0, ws = 0;
+          for (let q = -rad; q <= rad; q++) {
+            const m = k + q;
+            if (m < 0 || m >= K) continue;
+            const w = kern[q < 0 ? -q : q];
+            wp += src[m] * w; ws += w;
+          }
+          out[k] = k === 0 || k === K - 1 ? src[k] : wp / ws;
+        }
+        return out;
+      };
+      const progS = smooth1(prog), progGS = smooth1(progG);
 
       const style = STYLE[this.style];
       const zoomRef = (lat, v) => {
@@ -617,7 +655,7 @@
         cLon[k] = lon; cLat[k] = lat; zoom[k] = zk; bear[k] = bearing;
       }
 
-      this._body = { K, u, V, cLon, cLat, zoom, bear, pitch: style.pitch };
+      this._body = { K, u, V, progS, progGS, cLon, cLat, zoom, bear, pitch: style.pitch };
     }
 
     _orbitOffset(u) {
@@ -731,7 +769,7 @@
     frameAt(vt) {
       const D = this.duration, ph = this.phases, tr = this.track, geo = T3.geo;
       vt = clamp(Number.isFinite(+vt) ? +vt : 0, 0, D);
-      let cam, V;
+      let cam, V, dS = null, gS = null;
       if (vt < ph.bodyStart) { cam = this._introCam(vt); V = 0; }
       else if (vt > ph.outroStart) { cam = this._outroCam(vt - ph.outroStart); V = this.P.Vtot; }
       else {
@@ -747,17 +785,27 @@
           bearing: normDeg(geo.lerpAngle(b.bear[k], b.bear[k + 1], f)),
         };
         V = b.V[k] + (b.V[k + 1] - b.V[k]) * f;
+        dS = b.progS[k] + (b.progS[k + 1] - b.progS[k]) * f;
+        gS = b.progGS[k] + (b.progGS[k + 1] - b.progGS[k]) * f;
       }
 
       const p = this._atV(V);
+      let dotLL = p;
+      if (gS != null) { // smoothed progress, then the same snap toward a stop's centre as _atV
+        dotLL = this._atGeo(gS);
+        if (p.stop >= 0 && p.g > 0) {
+          const st = this.stops[p.stop];
+          dotLL = { lon: dotLL.lon + (st.lon - dotLL.lon) * p.g, lat: dotLL.lat + (st.lat - dotLL.lat) * p.g };
+        }
+      }
       const inBody = vt >= ph.bodyStart && vt <= ph.outroStart;
-      const progress = vt < ph.bodyStart ? 0 : vt > ph.outroStart ? this.dTot : this._interp(tr.d, p.i, p.f);
+      const progress = vt < ph.bodyStart ? 0 : vt > ph.outroStart ? this.dTot : dS != null ? dS : this._interp(tr.d, p.i, p.f);
       const trackT = this.timed ? this._interp(tr.t, p.i, p.f) : null;
 
       return {
         vt,
         cam,
-        dot: { lon: p.lon, lat: p.lat, i: p.i, f: p.f },
+        dot: { lon: dotLL.lon, lat: dotLL.lat, i: p.i, f: p.f },
         progress,
         trackT,
         hud: this._hud(vt, p, progress, trackT, inBody),
@@ -769,6 +817,14 @@
       const d = this.track.d, n = this.n, V = this.P.V;
       if (!(dist > d[0])) return this.phases.bodyStart;
       if (dist >= this.dTot) return this.phases.bodyEnd;
+      const b = this._body;
+      if (b && b.progS) { // invert the drawn (smoothed, monotone) progress, so a seek lands exactly there
+        let lo = 0, hi = b.K - 1;
+        while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b.progS[m] >= dist) hi = m; else lo = m; }
+        const span = b.progS[hi] - b.progS[lo];
+        const f = span > 0 ? clamp((dist - b.progS[lo]) / span, 0, 1) : 1;
+        return clamp(this.phases.bodyStart + b.u[lo] + (b.u[hi] - b.u[lo]) * f, this.phases.bodyStart, this.phases.bodyEnd);
+      }
       // First point whose distance reaches `dist` (plateaus: stops, breaks).
       let lo = 0, hi = n - 1;
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] >= dist) hi = m; else lo = m; }
