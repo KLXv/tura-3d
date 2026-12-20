@@ -6,8 +6,9 @@
 // hand the canvas to the encoder. The result is independent of machine speed, window size and network hiccups.
 //
 // Contract notes:
-// - Encoder: Mediabunny CanvasSource (WebCodecs) → MP4 (fastStart in-memory). Codec picked by Mediabunny from
+// - Encoder: Mediabunny CanvasSource (WebCodecs) → MP4. Codec picked by Mediabunny from
 //   avc → vp9 → av1. A one-frame probe encode (10 s timeout) runs first; if it fails we fall back to MediaRecorder.
+//   The real output streams to Blob pieces (StreamTarget, fastStart 'reserve'): low peak memory on phones.
 // - Fallback: MediaRecorder on canvas.captureStream(0), resumed for exactly one requested frame per step. Best effort
 //   (timing of paused recorders is browser-dependent); the UI tells the user it is lower quality.
 // - The export map lives inside `container` under the composed output canvas (both CSS-scaled to fit), so the user
@@ -152,8 +153,41 @@
     return Math.round(base * Math.max(1, fps / 30) ** 0.6);
   }
 
+  /**
+   * Positional writes → one Blob. Each write becomes its own Blob straight away (so the bytes can leave the JS heap);
+   * a later write over an earlier range (the muxer patching headers) replaces those bytes via cheap Blob slices.
+   */
+  function blobStore() {
+    let segs = []; // sorted, non-overlapping { a, b, blob } with blob.size === b - a
+    return {
+      write(pos, data) {
+        const a = pos, b = pos + data.byteLength;
+        if (b <= a) return;
+        const next = [];
+        for (const sg of segs) {
+          if (sg.b <= a || sg.a >= b) { next.push(sg); continue; }
+          if (sg.a < a) next.push({ a: sg.a, b: a, blob: sg.blob.slice(0, a - sg.a) });
+          if (sg.b > b) next.push({ a: b, b: sg.b, blob: sg.blob.slice(b - sg.a) });
+        }
+        next.push({ a, b, blob: new Blob([data]) });
+        next.sort((x, y) => x.a - y.a);
+        segs = next;
+      },
+      blob(type) {
+        let at = 0;
+        for (const sg of segs) {
+          if (sg.a !== at) throw new Error('blobStore: gap at ' + at);
+          at = sg.b;
+        }
+        const out = new Blob(segs.map((sg) => sg.blob), { type });
+        segs = [];
+        return out;
+      },
+    };
+  }
+
   /** WebCodecs path. Returns null when no codec is usable (caller falls back). */
-  async function createMediabunnyEncoder(canvas, fps) {
+  async function createMediabunnyEncoder(canvas, fps, maxPackets) {
     if (!supported().webcodecs) return null;
     let MB;
     try {
@@ -193,10 +227,15 @@
       return null;
     }
 
-    const target = new MB.BufferTarget();
-    const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+    // Memory: phones (iOS above all) reload the tab when the page runs out of memory, and the old in-memory fast
+    // start held every packet plus the finished file plus its Blob copy (~3× the video) at the very end. Now the file
+    // streams out in 2 MiB pieces that become Blobs at once (browsers may keep Blob bytes outside the page, Chrome
+    // on disk), and 'reserve' keeps the moov box at the front (we know the exact frame count).
+    const store = blobStore();
+    const target = new MB.StreamTarget(new WritableStream({ write: (c) => store.write(c.position, c.data) }), { chunked: true, chunkSize: 2 * 1024 * 1024 });
+    const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target });
     const source = new MB.CanvasSource(canvas, config);
-    output.addVideoTrack(source, { frameRate: fps });
+    output.addVideoTrack(source, { frameRate: fps, maximumPacketCount: maxPackets });
     await output.start();
     return {
       kind: 'webcodecs',
@@ -205,7 +244,7 @@
       add: (i) => source.add(i / fps, 1 / fps),
       async finish() {
         await output.finalize();
-        return new Blob([target.buffer], { type: 'video/mp4' });
+        return store.blob('video/mp4');
       },
       async cancel() {
         try { await output.cancel(); } catch (_) { /* already finished or failed */ }
@@ -324,7 +363,7 @@
       const director = new T3.Director(track, settings, { w: W, h: H });
       const total = Math.max(1, Math.ceil(director.duration * fps));
 
-      encoder = await abortable(createMediabunnyEncoder(out, fps), signal);
+      encoder = await abortable(createMediabunnyEncoder(out, fps, total + 16), signal);
       if (!encoder) encoder = createRecorderEncoder(out, fps);
       if (!encoder) throw new T3.UserError('Ez a böngésző nem tud videót készíteni. Nyisd meg Chrome-ban vagy Safariban.');
 
@@ -369,6 +408,10 @@
       }
 
       progress({ phase: 'finish', frame: total, total, pct: 100, etaSec: 0, degradedFrames: degraded });
+      // Free the export map (WebGL, tile and terrain caches) before the file is put together: peak memory is here.
+      mv.map.getCanvas().removeEventListener('webglcontextlost', onLost);
+      mv.destroy();
+      mv = null;
       const encoderKind = encoder.kind;
       const blob = await encoder.finish();
       encoder = null;

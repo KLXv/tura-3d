@@ -220,6 +220,7 @@
     if (oneOf(saved.camera, CAMERAS.map((c) => c.id))) s.camera = saved.camera;
     if (oneOf(saved.imagery, IMAGERY.map((c) => c.id))) s.imagery = saved.imagery;
     if (Number.isFinite(saved.exaggeration)) s.exaggeration = clamp(saved.exaggeration, 1, 2.5);
+    if (Number.isFinite(saved.camZoom)) s.camZoom = clamp(saved.camZoom, -2, 1.5);
     for (const k of ['labels', 'compressStops', 'highlights', 'showAhead']) {
       if (typeof saved[k] === 'boolean') s[k] = saved[k];
     }
@@ -382,6 +383,60 @@
     }
   }
 
+  /** Several files at once (e.g. two days of one ride): one route list, by default every file's main ride. */
+  async function loadFiles(files) {
+    const list = Array.from(files || []).filter(Boolean);
+    if (list.length <= 1) return loadFile(list[0]);
+    if (S.exporting) return;
+    if (list.reduce((a, f) => a + f.size, 0) > MAX_FILE_BYTES) {
+      showLoadError(new T3.UserError('Ezek a fájlok együtt túl nagyok (több mint 150 MB).'));
+      return;
+    }
+    const token = ++S.loadToken;
+    $('startError').hidden = true;
+    try {
+      const parts = [];
+      for (let i = 0; i < list.length; i++) {
+        setBusy(`Fájl beolvasása (${i + 1}/${list.length})…`);
+        await nextPaint();
+        const bytes = new Uint8Array(await list[i].arrayBuffer());
+        if (token !== S.loadToken) return;
+        try {
+          parts.push(await T3.parse(list[i].name, bytes));
+        } catch (err) {
+          throw new T3.UserError(`${list[i].name}: ${userMessage(err)}`);
+        }
+        if (token !== S.loadToken) return;
+      }
+      const raw = mergeRaw(parts);
+      await openRaw(raw, `${list.length} fájl`, token);
+    } catch (err) {
+      if (token !== S.loadToken) return;
+      setBusy(null);
+      showLoadError(err);
+    }
+  }
+
+  function mergeRaw(parts) {
+    const tracks = [];
+    const pick = [];
+    for (const r of parts) {
+      const base = tracks.length;
+      T3.defaultSelection(r).forEach((i) => pick.push(base + i));
+      tracks.push(...r.tracks);
+    }
+    const raw = {
+      name: parts[0].name,
+      tracks,
+      wpts: parts.flatMap((r) => r.wpts || []),
+      warnings: [...new Set(parts.flatMap((r) => r.warnings || []))],
+    };
+    const starts = tracks.map((rt) => T3.trackInfo(rt).start);
+    const key = (i) => (Number.isFinite(starts[i]) ? starts[i] : Infinity);
+    raw.selection = pick.sort((a, b) => key(a) - key(b) || a - b);
+    return raw;
+  }
+
   async function loadBytes(fileName, bytes) {
     if (S.exporting) return;
     const token = ++S.loadToken;
@@ -422,7 +477,8 @@
   async function openRaw(raw, label, token) {
     setBusy(raw.tracks.length > 1 ? `Útvonal feldolgozása (${raw.tracks.length} szakasz)…` : 'Útvonal feldolgozása…');
     await nextPaint();
-    const selection = T3.defaultSelection(raw);
+    const selection = raw.selection && raw.selection.length ? raw.selection : T3.defaultSelection(raw);
+    delete raw.selection;
     const full = T3.buildTrack(raw, selection);
     if (token !== S.loadToken) return;
 
@@ -1012,6 +1068,20 @@
       }));
     }
 
+    const cz = $('camZoomRange');
+    cz.value = String(st.camZoom);
+    const czLabel = (v) => {
+      if (Math.abs(v) < 0.01) return 'Alap';
+      const f = T3.fmt.num(Math.pow(2, Math.abs(v)), 1) + '×';
+      return v > 0 ? f + ' közelebb' : f + ' távolabb';
+    };
+    $('camZoomOut').textContent = czLabel(st.camZoom);
+    cz.addEventListener('input', () => {
+      const v = Number(cz.value);
+      $('camZoomOut').textContent = czLabel(v);
+      setSetting('camZoom', v);
+    });
+
     // Advanced
     const dur = $('durRange');
     dur.value = String(st.duration);
@@ -1415,6 +1485,18 @@
       return;
     }
 
+    // Phones: one render at a time across tabs (two at once run the page out of memory, and iOS reloads it).
+    S.exporting = true; // claimed before the await: a second tap must not start a parallel render
+    const locked = await exportLock.take();
+    if (!locked && IS_MOBILE) {
+      S.exporting = false;
+      $('exError').textContent = 'Egy másik lapon már készül egy videó. Telefonon egyszerre csak egyet készíts: várd meg, amíg az elkészül, aztán koppints az Újra gombra.';
+      setExportState('error');
+      $('exRetry').hidden = false;
+      $('exRetry').focus();
+      return;
+    }
+
     setExportState('render');
     lastStatus = '';
     setExportStatus('Térkép előkészítése…', 0);
@@ -1422,7 +1504,6 @@
     const thumb = $('exThumb');
     thumb.textContent = '';
 
-    S.exporting = true;
     S.abort = new AbortController();
     const settings = JSON.parse(JSON.stringify(S.settings));
     settings.scale = scale;
@@ -1451,11 +1532,76 @@
         $('exRetry').focus();
       }
     } finally {
+      exportLock.release();
       S.exporting = false;
       S.abort = null;
       thumb.textContent = '';
     }
   }
+
+  /**
+   * Cross-tab render lock + crash marker. The lock is a Web Lock: the browser holds it for the life of the render and
+   * drops it on close or crash, also while the rendering tab sits suspended in the background (iOS stops its timers).
+   * Without Web Locks (iOS < 15.4) a localStorage heartbeat stands in. The marker (sessionStorage) survives the reload
+   * iOS does when a tab runs out of memory, so the start screen can say what happened instead of coming back silently.
+   */
+  const exportLock = (() => {
+    const NAME = 't3-export';
+    const KEY = 't3.exportLock';
+    const CRASH = 't3.exportRunning';
+    const me = Math.random().toString(36).slice(2);
+    let unlock = null; // resolves the held Web Lock
+    let beat = 0;
+    const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { return null; } };
+    const write = () => { try { localStorage.setItem(KEY, JSON.stringify({ id: me, at: Date.now() })); } catch (_) { /* private mode */ } };
+    const mark = () => { try { sessionStorage.setItem(CRASH, String(Date.now())); } catch (_) { /* ignore */ } };
+    const viaWebLock = () => new Promise((resolve) => {
+      navigator.locks.request(NAME, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(false); return undefined; }
+        resolve(true);
+        return new Promise((r) => { unlock = r; });
+      }).catch(() => resolve(true)); // lock manager unusable: do not block the render
+    });
+    return {
+      /** Resolves true when this tab now owns the render slot, false when another tab is rendering. */
+      async take() {
+        let ok;
+        if (navigator.locks && typeof navigator.locks.request === 'function') {
+          ok = await viaWebLock();
+        } else {
+          const l = read();
+          ok = !(l && l.id !== me && Date.now() - l.at < 10000);
+          if (ok) { write(); clearInterval(beat); beat = setInterval(write, 3000); }
+        }
+        if (ok) mark();
+        return ok;
+      },
+      release() {
+        if (unlock) { unlock(); unlock = null; }
+        if (beat) {
+          clearInterval(beat);
+          beat = 0;
+          const l = read();
+          try { if (l && l.id === me) localStorage.removeItem(KEY); } catch (_) { /* ignore */ }
+        }
+        try { sessionStorage.removeItem(CRASH); } catch (_) { /* ignore */ }
+      },
+      /** A deliberate leave (reload, close) is not a crash; an out-of-memory kill fires no pagehide. */
+      leaving() {
+        if (S.exporting) this.release();
+      },
+      /** True once after a reload that interrupted a render (then forgotten). */
+      crashed() {
+        try {
+          const v = sessionStorage.getItem(CRASH);
+          sessionStorage.removeItem(CRASH);
+          return !!v;
+        } catch (_) {
+          return false;
+        }
+      },
+    };
+  })();
 
   function showExportResult(res, support) {
     const url = URL.createObjectURL(res.blob);
@@ -1622,8 +1768,8 @@
       e.preventDefault();
       hide();
       if (S.exporting) return;
-      const file = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) loadFile(file);
+      const files = e.dataTransfer.files;
+      if (files && files.length) loadFiles(files);
     });
   }
 
@@ -1632,9 +1778,9 @@
     // iOS greys out .gpx/.kml in the Files picker when an extension list is given.
     if (IS_IOS) input.removeAttribute('accept');
     input.addEventListener('change', () => {
-      const file = input.files && input.files[0];
+      const files = Array.from(input.files || []);
       input.value = '';
-      if (file) loadFile(file);
+      if (files.length) loadFiles(files);
     });
     $('pickBtn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1699,6 +1845,14 @@
     bindTrimHandle($('trimA'), 0);
     bindTrimHandle($('trimB'), 1);
     bindSheetDrag();
+    window.addEventListener('pagehide', () => exportLock.leaving());
+    if (exportLock.crashed()) {
+      const p = $('startError');
+      p.textContent = IS_MOBILE
+        ? 'Az előző videó nem készült el: a telefon memóriája elfogyott, ezért újratöltötte az oldalt. Zárd be a többi böngészőlapot, és próbáld újra; ha megint így jár, válassz rövidebb videót.'
+        : 'Az előző videó nem készült el: a böngésző újratöltötte az oldalt. Zárd be a többi lapot, és próbáld újra.';
+      p.hidden = false;
+    }
 
     $('playBtn').addEventListener('click', togglePlay);
     $('followBtn').addEventListener('click', exitFree);

@@ -185,6 +185,7 @@
       this.duration = clamp(+s.duration || 40, 10, 600);
       this.fps = Math.round(clamp(+s.fps || 30, 1, 120));
       this.style = STYLE[s.camera] ? s.camera : 'film';
+      this.camZoom = clamp(Number.isFinite(+s.camZoom) ? +s.camZoom : 0, -2, 1.5); // user distance: + closer
       this.timed = !!(track.timed && track.t);
       this.n = track.n;
       this.dTot = track.d[track.n - 1];
@@ -645,7 +646,7 @@
           b = normDeg(b0 + STYLE.orbit.rate * u[k]);
         }
         const bearing = this.style === 'orbit' ? b : normDeg(b + this._orbitOffset(u[k]));
-        const zk = z + this.zoomScale + style.zoomOff;
+        const zk = z + this.zoomScale + style.zoomOff + this.camZoom;
         let lon = lonOf(sx[k]), lat = latOf(sy[k]);
         if (shiftPx > 0) {
           const mpp = geo.metersPerPixel(lat, zk);

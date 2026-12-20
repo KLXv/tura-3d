@@ -198,6 +198,11 @@
         <fieldset class="group">
           <legend class="field-label">Kamera</legend>
           <div id="cameraTiles" class="tiles tiles-1"></div>
+          <label class="field">
+            <span class="field-row"><span class="field-label">Milyen közelről kövesse</span><output id="camZoomOut" class="out"></output></span>
+            <input id="camZoomRange" type="range" min="-2" max="1.5" step="0.25" aria-describedby="camZoomHint">
+            <span id="camZoomHint" class="field-row muted small"><span>távolabb</span><span>közelebb</span></span>
+          </label>
         </fieldset>
         <fieldset class="group">
           <legend class="field-label">Térkép</legend>
@@ -339,7 +344,7 @@
 
 <div id="toasts" class="toasts" aria-live="polite" aria-relevant="additions"></div>
 
-<input id="fileInput" class="visually-hidden" type="file" accept=".gpx,.kml,.kmz,.tcx" tabindex="-1" aria-hidden="true">
+<input id="fileInput" class="visually-hidden" type="file" accept=".gpx,.kml,.kmz,.tcx" multiple tabindex="-1" aria-hidden="true">
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="js/config.js"></script>

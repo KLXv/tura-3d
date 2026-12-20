@@ -561,6 +561,7 @@
     imagery: 'sat', // 'sat' | 'topo'
     labels: false,
     exaggeration: 1.3,
+    camZoom: 0, // follow-camera distance in zoom levels: + closer, − farther (UI slider "Milyen közelről kövesse")
     compressStops: true,
     highlights: true,
     showAhead: true,
@@ -624,8 +625,8 @@
     imagery: ['sat', 'topo'],
   };
   const SETTING_BOOLS = ['labels', 'compressStops', 'highlights', 'showAhead'];
-  // Same bounds as the UI sliders (index.html #durRange, #exRange).
-  const SETTING_RANGES = deepFreeze({ duration: [10, 180], exaggeration: [1, 2.5] });
+  // Same bounds as the UI sliders (index.html #durRange, #exRange, #camZoomRange).
+  const SETTING_RANGES = deepFreeze({ duration: [10, 180], exaggeration: [1, 2.5], camZoom: [-2, 1.5] });
 
   T3.settings = {
     RANGES: SETTING_RANGES,
