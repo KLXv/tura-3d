@@ -1504,8 +1504,24 @@
       canShare = false;
     }
     setExportState('done');
-    $('exShare').hidden = !canShare;
-    a.focus();
+    const share = $('exShare');
+    share.hidden = !canShare;
+    // On a phone the share sheet is the save path (iOS: "Videó mentése" → Photos); a[download] lands in Files, easy to miss.
+    const phoneSave = IS_MOBILE && canShare;
+    share.classList.toggle('btn-primary', phoneSave);
+    share.classList.toggle('btn-quiet', !phoneSave);
+    a.classList.toggle('btn-primary', !phoneSave);
+    a.classList.toggle('btn-quiet', phoneSave);
+    share.lastChild.textContent = phoneSave ? 'Mentés a telefonra' : 'Megosztás';
+    if (phoneSave) a.after(share); else share.after(a); // primary button last (right)
+    if (phoneSave) {
+      addNote(IS_IOS
+        ? 'Koppints a „Mentés a telefonra” gombra, majd a „Videó mentése” sorra: a videó a Fotók közé kerül.'
+        : 'Koppints a „Mentés a telefonra” gombra, és válaszd ki, hova mentsd vagy kinek küldd.');
+    } else if (IS_IOS) {
+      addNote('A letöltött videót a Fájlok appban, a Letöltések mappában találod.');
+    }
+    (phoneSave ? share : a).focus();
   }
 
   function bindExport() {
