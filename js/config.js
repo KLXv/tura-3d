@@ -9,5 +9,5 @@
  *   Without a key the keyless Esri service is NOT used: Esri's terms do not allow it in a public app.
  */
 window.T3_CONFIG = Object.assign({
-  esriKey: 'AAPTaSbjO08wCd9v5L6v5Jaybtg..MlkVldkP9GXzgCZ_V9Dh7P-ArwcpfonK767hdrS8-dAgDMsSRHhYXExbsna6GARjGoTgcxR_41SW6FoMQli6GLgXhRSuvYTBLMd-Vq2cRDesjYmG8Y4Od9irce4esQvusG1dvVJTT84RSvjYL_peVqnAANYq8gIcFeNrJR2XjVLs6CtSCzLiwHa9WqGI3Y-GdBu-vyI7eADTUEZfZmOMoOhYyQB6dZ8lCpvnHHKEFKJeNO5KLk_slH2URYQ.AT1_Nw3Xy5Xf',
+  esriKey: 'AAPTalcpbQRxBn3C-YDZTfsA1Xg..Um3Xn7Bjay7DYKS88wsXJznVDPRA6hHvCWojZWSMicWuE7BBtmHDw9wPgqQB9N9phrZh6mIz_wLKYtpu1D9c1AFZbxGoUiEyTxRRlYCwu_D9dEnVKXIFeij7JiMVs10HI3YBA0iAITfxKUE4VcJtOZ7uf5sBsUVytGwQcuvuqCY3YenZA_Kmxk6H_O5ZJzZTM0oxgfFZGY0KHPWDfuWd2Wj2kf62uA7wkpdZjfrya9m0vx8BMEBvhHORQUM.AT1_Nw3Xy5Xf',
 }, window.T3_CONFIG); // a value set before this file (tests) wins
