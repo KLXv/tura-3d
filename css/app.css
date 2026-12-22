@@ -165,8 +165,8 @@ details[open] > summary .chev { transform: rotate(90deg); }
   height: 100vh; height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "top" "stage" "transport" "actions";
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "top" "rides" "stage" "transport" "actions";
   padding: var(--sat) var(--sar) 0 var(--sal);
 }
 .topbar {
@@ -176,6 +176,20 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .brand-small .brand-mark { width: 28px; height: 28px; }
 .brand-name { font: 700 21px/1 var(--font-num); }
 .file-label { flex: 1; min-width: 0; color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* one tab per loaded file, plus "all in one video" */
+.ride-bar {
+  grid-area: rides; position: relative; display: flex; gap: 8px; min-width: 0; padding: 8px 12px;
+  overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line);
+}
+.ride-bar::-webkit-scrollbar { display: none; }
+.ride-tab {
+  flex: none; max-width: 220px; min-height: 44px; padding: 0 14px; display: flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line-2); border-radius: 12px; background: transparent; color: var(--muted); font-size: 15px;
+}
+.ride-tab > span:not(.visually-hidden) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ride-tab .ic { flex: none; width: 18px; height: 18px; color: var(--ok); }
+.ride-tab[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); font-weight: 600; }
 
 .stage {
   grid-area: stage; position: relative; min-height: 0; overflow: hidden;
@@ -265,7 +279,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 @media (min-width: 900px) {
   .editor {
     grid-template-columns: minmax(0, 1fr) 392px;
-    grid-template-areas: "top panel" "stage panel" "transport panel" "actions panel";
+    grid-template-areas: "top panel" "rides panel" "stage panel" "transport panel" "actions panel";
   }
   .panel {
     grid-area: panel; position: relative; inset: auto; z-index: auto; height: auto; min-height: 0;
@@ -488,10 +502,13 @@ legend.field-label { padding: 0; margin-bottom: 9px; }
   .promise { font-size: 17px; }
   .tiles-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dlg-actions .btn { flex: 1; }
+  .actions .btn-lg { padding-left: 12px; padding-right: 12px; }
 }
 @media (max-height: 520px) and (max-width: 899px) {
   .scrub { height: 44px; }
   .actions .btn-lg { min-height: 44px; padding: 8px 14px; }
+  .ride-bar { padding: 3px 12px; }
+  .ride-tab { min-height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

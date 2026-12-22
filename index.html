@@ -70,7 +70,7 @@
     <div id="drop" class="dropzone">
       <svg class="dropzone-icon" aria-hidden="true"><use href="#i-upload"/></svg>
       <p class="dropzone-title">Húzd ide a túrád fájlját</p>
-      <p class="dropzone-sub">GPX, KML vagy KMZ fájl, például a Guru Mapsből, a Stravából vagy a Garminból. Egyszerre többet is kiválaszthatsz: egy videó lesz belőlük.</p>
+      <p class="dropzone-sub">GPX, KML vagy KMZ fájl, például a Guru Mapsből, a Stravából vagy a Garminból. Egyszerre többet is kiválaszthatsz: mindegyikből külön videó lesz.</p>
       <button id="pickBtn" type="button" class="btn btn-primary btn-lg"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Fájl kiválasztása</button>
     </div>
 
@@ -118,6 +118,8 @@
     <p id="fileLabel" class="file-label"></p>
     <button id="newFileBtn" type="button" class="btn btn-quiet btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Másik fájl</button>
   </header>
+
+  <div id="rideBar" class="ride-bar" role="group" aria-label="Túrák" hidden></div>
 
   <section id="stageArea" class="stage" aria-label="Előnézet">
     <div id="frame" class="frame">
@@ -299,6 +301,7 @@
     <button id="exNew" type="button" class="btn btn-quiet" data-when="done"><svg class="ic" aria-hidden="true"><use href="#i-restart"/></svg>Új videó</button>
     <button id="exShare" type="button" class="btn btn-quiet" data-when="done"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>Megosztás</button>
     <a id="exDownload" class="btn btn-primary" data-when="done" href="#" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Letöltés</a>
+    <button id="exNext" type="button" class="btn btn-primary" data-when="done"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg>Következő videó</button>
     <button id="exErrClose" type="button" class="btn btn-quiet" data-when="error">Bezárás</button>
     <button id="exRetry" type="button" class="btn btn-primary" data-when="error"><svg class="ic" aria-hidden="true"><use href="#i-restart"/></svg>Újra</button>
   </div>

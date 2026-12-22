@@ -106,7 +106,10 @@
     others: [],           // unselected tracks, drawn faintly
     trim: null,           // [d0, d1] metres in `full`, null = whole route
     stopsOff: [],         // [from, to] (epoch s) of stops switched off one by one; absolute, so trimming keeps them
-    src: null,            // [{ name, bytes }] of the loaded files, to reopen them after a crash (null: sample)
+    rides: [],            // one per loaded file, by start time: { name, bytes (null: sample), raw, title, edits, done }
+    ride: 0,              // index of the open one; each gets its own video
+    merged: false,        // all of them in one video instead
+    mergedEdits: null,    // edits of the merged video while a single ride is open
     light: 0,             // LIGHT index: smaller video after the phone ran out of memory
     defaultTitle: '',
     title: '',
@@ -365,62 +368,155 @@
     $('fileInput').click();
   }
 
-  async function loadFile(file) {
-    if (!file || S.exporting) return;
-    if (file.size > MAX_FILE_BYTES) {
-      showLoadError(new T3.UserError('Ez a fájl túl nagy (több mint 150 MB). Biztos, hogy egy túra nyomvonala?'));
-      return;
-    }
+  /** Runs a load as the newest one: errors are shown unless something newer has started meanwhile. True when it finished as the newest. */
+  async function loading(work) {
+    if (S.exporting) return false;
     const token = ++S.loadToken;
     $('startError').hidden = true;
-    setBusy('Fájl beolvasása…');
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (token !== S.loadToken) return;
-      await loadBytesInner(file.name, bytes, token);
+      await work(token);
+      return token === S.loadToken;
     } catch (err) {
-      if (token !== S.loadToken) return;
+      if (token !== S.loadToken) return false;
       runGuard.clear();
       setBusy(null);
       showLoadError(err);
+      return false;
     }
   }
 
-  /** Several files at once (e.g. two days of one ride): one route list, by default every file's main ride. */
-  async function loadFiles(files, edits) {
+  /** `session`: what sessionOf() gave before a crash, to continue there. */
+  function loadFiles(files, session, light) {
     const list = Array.from(files || []).filter(Boolean);
-    if (list.length <= 1 && !edits) return loadFile(list[0]);
-    if (S.exporting) return;
+    if (!list.length || S.exporting) return Promise.resolve(false);
     if (list.reduce((a, f) => a + f.size, 0) > MAX_FILE_BYTES) {
-      showLoadError(new T3.UserError('Ezek a fájlok együtt túl nagyok (több mint 150 MB).'));
-      return;
+      showLoadError(new T3.UserError(list.length > 1 ? 'Ezek a fájlok együtt túl nagyok (több mint 150 MB).'
+        : 'Ez a fájl túl nagy (több mint 150 MB). Biztos, hogy egy túra nyomvonala?'));
+      return Promise.resolve(false);
     }
-    const token = ++S.loadToken;
-    $('startError').hidden = true;
-    try {
-      const parts = [];
-      const src = [];
-      for (let i = 0; i < list.length; i++) {
-        setBusy(`Fájl beolvasása (${i + 1}/${list.length})…`);
-        await nextPaint();
-        const bytes = new Uint8Array(await list[i].arrayBuffer());
-        if (token !== S.loadToken) return;
-        src.push({ name: list[i].name, bytes });
-        try {
-          parts.push(await T3.parse(list[i].name, bytes));
-        } catch (err) {
-          throw new T3.UserError(`${list[i].name}: ${userMessage(err)}`);
-        }
+    return loading(async (token) => {
+      setBusy('Fájl beolvasása…');
+      const items = [];
+      for (const f of list) {
+        items.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
         if (token !== S.loadToken) return;
       }
-      const raw = mergeRaw(parts);
-      await openRaw(raw, list.length > 1 ? `${list.length} fájl` : list[0].name, token, src, edits);
-    } catch (err) {
+      await openFiles(items, token, session, light);
+    });
+  }
+  const loadFile = (file) => loadFiles(file ? [file] : []);
+  const loadBytes = (name, bytes) => loading((token) => openFiles([{ name, bytes }], token));
+
+  /** Several files at once: every file is a ride with its own video, made one after the other. */
+  async function openFiles(items, token, session, light) {
+    const rides = [];
+    const bad = [];
+    for (let i = 0; i < items.length; i++) {
+      setBusy(items.length > 1 ? `Fájl beolvasása (${i + 1}/${items.length})…` : 'Fájl beolvasása…');
+      await nextPaint();
+      try {
+        const raw = await T3.parse(items[i].name, items[i].bytes);
+        // With several files, find an unusable one now, not after the first video.
+        const full = items.length > 1 ? T3.buildTrack(raw, T3.defaultSelection(raw)) : null;
+        rides.push(Object.assign({}, items[i], { raw, title: full ? full.name : '', start: full ? full.t0 : NaN, edits: null, done: false }));
+      } catch (err) {
+        if (items.length === 1) throw err;
+        bad.push(`${items[i].name}: ${userMessage(err)}`);
+      }
       if (token !== S.loadToken) return;
-      runGuard.clear();
-      setBusy(null);
-      showLoadError(err);
     }
+    if (!rides.length) throw new T3.UserError(bad[0]);
+    const key = (r) => (Number.isFinite(r.start) ? r.start : Infinity);
+    rides.sort((a, b) => (key(a) === key(b) ? 0 : key(a) - key(b)));
+
+    let ride = 0;
+    let merged = false;
+    let mergedEdits = null;
+    if (session && Array.isArray(session.rides) && session.rides.length === rides.length) {
+      session.rides.forEach((x, i) => { rides[i].edits = x.edits; rides[i].done = x.done; });
+      ride = clamp(session.ride || 0, 0, rides.length - 1);
+      merged = !!session.merged && rides.length > 1;
+      mergedEdits = session.mergedEdits || null;
+    }
+    bad.slice(0, 3).forEach((m) => toast(m, 'error'));
+    await openRoute({ rides, ride, merged, mergedEdits, light: light || 0 }, token);
+  }
+
+  const loadSample = () => loading(async (token) => {
+    setBusy('Minta túra betöltése…');
+    await nextPaint();
+    const rides = [{ name: T3.sample.name, bytes: null, raw: T3.sample.build(), title: '', edits: null, done: false }];
+    await openRoute({ rides, ride: 0, merged: false, mergedEdits: null, light: 0 }, token);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // Rides: several files, one video each
+  // ---------------------------------------------------------------------------------------------
+  /** Puts the open route's edits away, so that coming back to it finds them. */
+  function stashEdits() {
+    if (!S.full) return;
+    const edits = { selection: S.selection, trim: S.trim, title: S.title, stopsOff: S.stopsOff };
+    if (S.merged) S.mergedEdits = edits;
+    else S.rides[S.ride].edits = edits;
+  }
+
+  /** The part of the session that is kept (without the files) for reopening it after a crash. */
+  const sessionOf = (q) => ({
+    ride: q.ride, merged: q.merged, mergedEdits: q.mergedEdits,
+    rides: q.rides.map((r) => ({ edits: r.edits, done: r.done })),
+  });
+  const filesOf = (q) => q.rides.filter((r) => r.bytes).map((r) => ({ name: r.name, bytes: r.bytes }));
+  const labelOf = (q) => (q.merged ? `${q.rides.length} fájl egy videóban` : q.rides[q.ride].name);
+  const manyRides = () => S.rides.length > 1 && !S.merged;
+  const rideSuffix = () => (manyRides() ? ` (${S.ride + 1}/${S.rides.length})` : '');
+
+  /** The next ride whose video is not saved yet, or -1. */
+  function nextRide() {
+    if (!manyRides()) return -1;
+    for (let k = 1; k < S.rides.length; k++) {
+      const i = (S.ride + k) % S.rides.length;
+      if (!S.rides[i].done) return i;
+    }
+    return -1;
+  }
+
+  let switching = null; // the tab tapped last, until it is open
+  function switchRide(ride, merged) {
+    const now = switching || S;
+    if (S.exporting || (merged === now.merged && (merged || ride === now.ride))) return;
+    stashEdits();
+    const mine = switching = { ride, merged };
+    loading((token) => openRoute({ rides: S.rides, ride, merged, mergedEdits: S.mergedEdits, light: S.light }, token))
+      .finally(() => { if (switching === mine) switching = null; });
+  }
+
+  function renderRides() {
+    const bar = $('rideBar');
+    const many = S.rides.length > 1;
+    bar.hidden = !many;
+    $('makeBtn').lastChild.textContent = manyRides() ? `${S.ride + 1}. videó készítése` : 'Videó készítése';
+    const hadFocus = bar.contains(document.activeElement);
+    bar.textContent = '';
+    if (!many) return;
+    const add = (text, on, done, pick) => {
+      const b = el('button', 'ride-tab');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      if (done) b.append(icon('i-check', 'ic'));
+      b.append(el('span', null, text));
+      if (done) b.append(el('span', 'visually-hidden', ' (elmentve)'));
+      b.addEventListener('click', pick);
+      bar.append(b);
+    };
+    S.rides.forEach((r, i) => {
+      const on = !S.merged && i === S.ride;
+      const title = (on ? S.title : r.edits && r.edits.title) || r.title || r.name;
+      add(`${i + 1}. ${title}`, on, r.done, () => switchRide(i, false));
+    });
+    add('Egy közös videó', S.merged, false, () => switchRide(S.ride, true));
+    const open = bar.querySelector('[aria-pressed="true"]');
+    if (hadFocus) open.focus({ preventScroll: true });
+    bar.scrollLeft = open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2;
   }
 
   function mergeRaw(parts) {
@@ -439,91 +535,66 @@
     };
     const starts = tracks.map((rt) => T3.trackInfo(rt).start);
     const key = (i) => (Number.isFinite(starts[i]) ? starts[i] : Infinity);
-    raw.selection = pick.sort((a, b) => key(a) - key(b) || a - b);
-    return raw;
+    const selection = pick.sort((a, b) => key(a) - key(b) || a - b);
+    return { raw, selection };
   }
 
-  async function loadBytes(fileName, bytes) {
-    if (S.exporting) return;
-    const token = ++S.loadToken;
-    $('startError').hidden = true;
-    try {
-      await loadBytesInner(fileName, bytes, token);
-    } catch (err) {
-      if (token !== S.loadToken) return;
-      runGuard.clear();
-      setBusy(null);
-      showLoadError(err);
-    }
+  /** Works out the route of session `q` (rides, ride, merged): throws before anything of the open one is touched. */
+  function prepareRoute(q) {
+    const r = q.rides[q.ride];
+    const { raw, selection } = q.merged ? mergeRaw(q.rides.map((x) => x.raw)) : { raw: r.raw, selection: T3.defaultSelection(r.raw) };
+    const edits = (q.merged ? q.mergedEdits : r.edits) || {};
+    const kept = edits.selection && edits.selection.length && edits.selection.every((i) => i < raw.tracks.length);
+    const sel = kept ? edits.selection : selection;
+    return { q, raw, edits, selection: sel, full: T3.buildTrack(raw, sel) };
   }
 
-  async function loadBytesInner(fileName, bytes, token) {
-    setBusy('Fájl beolvasása…');
-    await nextPaint();
-    const raw = await T3.parse(fileName, bytes);
-    if (token !== S.loadToken) return;
-    await openRaw(raw, fileName, token, [{ name: fileName, bytes }]);
-  }
-
-  async function loadSample() {
-    if (S.exporting) return;
-    const token = ++S.loadToken;
-    $('startError').hidden = true;
-    try {
-      setBusy('Minta túra betöltése…');
-      await nextPaint();
-      const raw = T3.sample.build();
-      await openRaw(raw, T3.sample.name, token);
-    } catch (err) {
-      if (token !== S.loadToken) return;
-      runGuard.clear();
-      setBusy(null);
-      showLoadError(err);
-    }
-  }
-
-  async function openRaw(raw, label, token, files, edits) {
-    setBusy(raw.tracks.length > 1 ? `Útvonal feldolgozása (${raw.tracks.length} szakasz)…` : 'Útvonal feldolgozása…');
-    await nextPaint();
-    const picked = edits && edits.selection && edits.selection.length && edits.selection.every((i) => i < raw.tracks.length) ? edits.selection : raw.selection;
-    const selection = picked && picked.length ? picked : T3.defaultSelection(raw);
-    delete raw.selection;
-    const full = T3.buildTrack(raw, selection);
-    if (token !== S.loadToken) return;
-    // From here on the 3D map starts: if the phone kills the page, the next start explains it.
-    if (IS_MOBILE) await runGuard.start('load', { files, name: label, light: edits ? edits.light : 0 });
-    if (token !== S.loadToken) return;
-
-    // Commit the new route.
+  /** Makes a prepared route the open one. */
+  function commitRoute({ q, raw, edits, selection, full }) {
     setPlaying(false);
+    switching = null;
+    clearTimeout(rebuildTimer); // a pending rebuild belongs to the route that is closing
+    Object.assign(S, { rides: q.rides, ride: q.ride, merged: q.merged, mergedEdits: q.mergedEdits, light: q.light });
     S.raw = raw;
     S.infos = raw.tracks.map((rt) => T3.trackInfo(rt));
-    S.fileLabel = label;
+    S.fileLabel = labelOf(q);
     S.selection = selection;
     S.full = full;
-    S.trim = (edits && edits.trim) || null;
-    S.stopsOff = (edits && edits.stopsOff) || [];
-    S.src = files || null;
-    S.light = (edits && edits.light) || 0;
+    S.trim = edits.trim || null;
+    S.stopsOff = edits.stopsOff || [];
     S.defaultTitle = full.name;
-    S.title = (edits && edits.title) || full.name;
+    S.title = edits.title || full.name;
     S.track = null;
     S.director = null;
     S.vt = 0;
     exitFree();
     S.others = buildOthers();
 
-    $('fileLabel').textContent = label;
+    $('fileLabel').textContent = S.fileLabel;
     $('titleInput').value = S.title;
     renderTrackList();
+    renderRides();
+  }
+
+  async function openRoute(q, token) {
+    const tracks = q.merged ? 0 : q.rides[q.ride].raw.tracks.length;
+    setBusy(tracks > 1 ? `Útvonal feldolgozása (${tracks} szakasz)…` : 'Útvonal feldolgozása…');
+    await nextPaint();
+    if (token !== S.loadToken) return;
+    const route = prepareRoute(q);
+    // From here on the 3D map starts: if the phone kills the page, the next start explains it.
+    if (IS_MOBILE) await runGuard.start('load', { files: filesOf(q), name: labelOf(q), light: q.light, session: sessionOf(q) });
+    if (token !== S.loadToken) return;
+    commitRoute(route);
 
     setBusy('Térkép betöltése…');
     await enterEditor();
     if (token !== S.loadToken) return;
 
+    renderRides(); // the first time the bar had no size yet to scroll in
     rebuild(true);
-    raw.warnings.slice(0, 2).forEach((w) => toast(w, 'info'));
-    ensureElevation(full);
+    route.raw.warnings.slice(0, 2).forEach((w) => toast(w, 'info'));
+    ensureElevation(route.full);
 
     // Let the first view load before playing, so the intro does not run over empty tiles.
     await S.map.settle(6000);
@@ -549,8 +620,8 @@
   }
 
   function ensureElevation(full) {
-    if (full.ele || typeof T3.sampleElevation !== 'function') return;
-    T3.fillElevation(full).then(() => {
+    if (full.ele || typeof T3.sampleElevation !== 'function') return null;
+    return T3.fillElevation(full).then(() => {
       if (S.full === full && full.ele) scheduleRebuild(true);
     }, () => {
       // DEM unavailable (offline): the route simply has no altitude data.
@@ -628,11 +699,11 @@
 
   function rebuild(trackChanged) {
     clearTimeout(rebuildTimer);
-    if (!S.full || !S.map) return;
+    if (!S.full) return;
     if (trackChanged || pendingTrack || !S.track) {
       S.track = effectiveTrack();
       applyStopsOff();
-      S.map.setTrack(S.track, S.others);
+      if (S.map) S.map.setTrack(S.track, S.others); // phones: no preview map while videos are being made
       renderRouteInfo();
     }
     pendingTrack = false;
@@ -655,7 +726,7 @@
     S.vt = clamp(S.vt, 0, S.director.duration);
     $('tTot').textContent = T3.fmt.durShort(Math.round(S.director.duration));
     $('scrub').setAttribute('aria-valuemax', String(Math.round(S.director.duration)));
-    $('makeBtn').disabled = false;
+    $('makeBtn').disabled = !!mapPromise;
     positionTrimHandles();
     requestRender();
   }
@@ -1018,6 +1089,7 @@
 
     $('titleInput').addEventListener('input', (e) => {
       S.title = e.target.value;
+      renderRides();
       scheduleRebuild(false);
     });
 
@@ -1212,6 +1284,7 @@
     if (titleWasDefault) {
       S.title = full.name;
       $('titleInput').value = S.title;
+      renderRides();
     }
     S.others = buildOthers();
     S.vt = 0;
@@ -1336,7 +1409,7 @@
   // ---------------------------------------------------------------------------------------------
   // Bottom sheet (< 900 px) / side panel (>= 900 px)
   // ---------------------------------------------------------------------------------------------
-  const behindSheet = () => [document.querySelector('.topbar'), $('stageArea'), document.querySelector('.transport'), document.querySelector('.actions')];
+  const behindSheet = () => [document.querySelector('.topbar'), $('rideBar'), $('stageArea'), document.querySelector('.transport'), document.querySelector('.actions')];
 
   function syncPanelMode() {
     const desktop = MQ_DESKTOP.matches;
@@ -1464,11 +1537,11 @@
     const dlg = $('exportDlg');
     dlg.dataset.state = state;
     for (const n of dlg.querySelectorAll('[data-when]')) n.hidden = !n.dataset.when.split(' ').includes(state);
-    $('exTitle').textContent = state === 'done' ? 'Kész a videó!' : state === 'error' ? 'Nem sikerült a videó' : 'Videó készül';
+    $('exTitle').textContent = (state === 'done' ? 'Kész a videó!' : state === 'error' ? 'Nem sikerült a videó' : 'Videó készül') + rideSuffix();
   }
 
   function sizeExportMedia(fmt) {
-    const maxW = Math.min(window.innerWidth - 56, 520);
+    const maxW = Math.min(window.innerWidth - 72, 520);
     const maxH = Math.min(window.innerHeight * 0.44, 460);
     let w = maxW;
     let h = (w * fmt.h) / fmt.w;
@@ -1519,14 +1592,17 @@
     v.pause();
     v.removeAttribute('src');
     v.load();
-    if (S.result) URL.revokeObjectURL(S.result.url);
+    if (S.result) {
+      const { url, downloading } = S.result;
+      if (downloading) setTimeout(() => URL.revokeObjectURL(url), 20000); // the browser may only be starting to copy it
+      else URL.revokeObjectURL(url);
+    }
     S.result = null;
     $('exDownload').setAttribute('href', '#');
   }
 
   // Smaller videos for phones that ran out of memory (S.light): factor on the output size.
   const LIGHT = [1, 2 / 3, 1 / 2];
-  const currentEdits = () => ({ selection: S.selection, trim: S.trim, title: S.title, stopsOff: S.stopsOff });
   const lightSize = (v) => Math.round((v * LIGHT[S.light]) / 2) * 2;
 
   /** Phones: only one 3D map at a time. The preview map is closed for the render and reopened with the dialog. */
@@ -1542,9 +1618,11 @@
     }
   }
 
-  async function startExport() {
+  async function startExport({ elevation } = {}) {
     if (S.exporting || mapPromise || !S.director || !S.track) return;
     rebuild(false); // flush any pending debounced change so the export matches what is shown
+    S.loadToken++; // the preview may still be waiting for its first tiles: it must not start playing under the render
+    setBusy(null);
     setPlaying(false);
     closeSheet();
     releaseResult();
@@ -1591,8 +1669,7 @@
     S.abort = new AbortController();
     if (IS_MOBILE) {
       await runGuard.start('render', {
-        files: S.src, name: S.fileLabel, light: S.light,
-        edits: currentEdits(),
+        files: filesOf(S), name: S.fileLabel, light: S.light, session: currentSession(),
       });
       exitFree();
       if (S.map) S.map.destroy();
@@ -1601,6 +1678,16 @@
     const settings = JSON.parse(JSON.stringify(S.settings));
     settings.scale = scale;
     try {
+      if (elevation) { // next ride, just opened: its altitude comes from the terrain and may still be loading
+        const { signal } = S.abort;
+        await Promise.race([elevation, new Promise((r) => {
+          setTimeout(r, 15000);
+          if (signal.aborted) r();
+          else signal.addEventListener('abort', r, { once: true });
+        })]);
+        if (signal.aborted) throw new DOMException('A videókészítés leállt.', 'AbortError');
+        rebuild(true);
+      }
       // Snapshot the exporter owns: background DEM filling (T3.fillElevation) sets ele/profile on S.full and changes
       // its stats object in place, which must not show up halfway through the video.
       const track = Object.assign({}, S.track, { stats: Object.assign({}, S.track.stats) });
@@ -1636,6 +1723,53 @@
     }
   }
 
+  /** The video on show is saved: with more rides waiting, the next one can start. */
+  function markSaved() {
+    if (!S.result) return;
+    S.result.saved = true;
+    if (!S.merged) S.rides[S.ride].done = true;
+    runGuard.stage('edit');
+    renderRides();
+    offerNext();
+  }
+
+  /** Done screen with several rides: "next" appears once this video is saved, because opening the next one drops it. */
+  function offerNext() {
+    const i = nextRide();
+    const saved = !!S.result && S.result.saved; // this very video: the ride may have an older, saved one
+    const next = $('exNext');
+    next.hidden = i < 0 || !saved;
+    $('exNew').hidden = i >= 0;
+    if (next.hidden) return;
+    next.lastChild.textContent = `Következő videó (${i + 1}/${S.rides.length})`;
+    for (const b of [$('exShare'), $('exDownload')]) {
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-quiet');
+    }
+    const li = el('li', 'note');
+    li.append(icon('i-check'), el('span', null, 'Elmentve. Jöhet a következő videó.'));
+    $('exNotes').replaceChildren(li);
+    next.focus();
+  }
+
+  /** Opens the next ride without its preview (phones keep a single 3D map at a time) and renders its video. */
+  function startNextRide() {
+    const i = nextRide();
+    if (i < 0 || S.exporting) return;
+    stashEdits();
+    S.loadToken++;
+    try {
+      commitRoute(prepareRoute({ rides: S.rides, ride: i, merged: false, mergedEdits: S.mergedEdits, light: S.light }));
+    } catch (err) {
+      $('exError').textContent = userMessage(err);
+      setExportState('error');
+      $('exRetry').hidden = true;
+      return;
+    }
+    rebuild(true);
+    startExport({ elevation: ensureElevation(S.full) });
+  }
+
   /**
    * Cross-tab render lock: a Web Lock, which the browser holds for the life of the render and drops on close or crash,
    * also while the rendering tab sits suspended in the background. Without Web Locks (iOS < 15.4) nothing is blocked.
@@ -1668,6 +1802,7 @@
    * IndexedDB (on this device only). Both are deleted when the step ends or the user leaves. A note found at start whose
    * tab no longer lives means the page was killed: crashPage() explains it and offers a lighter retry.
    */
+  const currentSession = () => { stashEdits(); return sessionOf(S); };
   const runGuard = (() => {
     const KEY = 'crashNote';
     const MAX_AGE = 12 * 3600e3;
@@ -1714,7 +1849,7 @@
       async start(stage, info) {
         this.clear();
         const id = Math.random().toString(36).slice(2);
-        const mine = note = { id, at: Date.now(), stage, pct: 0, name: info.name, light: info.light || 0, edits: info.edits || null, hidden: false, files: false };
+        const mine = note = { id, at: Date.now(), stage, pct: 0, name: info.name, light: info.light || 0, session: info.session || null, hidden: false, files: false };
         const rel = await holdLock(lockName(id));
         if (note !== mine) { if (rel) rel(); return; }
         release = rel;
@@ -1734,12 +1869,13 @@
       stage(stage) {
         if (!note) return;
         note.stage = stage;
+        note.session = currentSession();
         save();
       },
       visibility() {
         if (!note) return;
         note.hidden = document.hidden;
-        if (note.stage === 'edit') note.edits = currentEdits();
+        if (note.stage === 'edit') note.session = currentSession();
         save();
       },
       clear() {
@@ -1799,8 +1935,8 @@
       dlg.close();
       const light = n.hidden || idle || n.stage === 'load' ? n.light || 0 : next;
       const files = n.src.map((f) => new File([f.bytes], f.name));
-      await loadFiles(files, Object.assign({}, n.edits, { light }));
-      if (!idle && n.stage !== 'load' && S.src && S.director) startExport();
+      const open = await loadFiles(files, n.session, light); // false when the user has picked something else meanwhile
+      if (open && !idle && n.stage !== 'load' && S.director) startExport();
     };
     openDialog(dlg, $('pickBtn'));
     (retry.hidden ? $('crashClose') : retry).focus();
@@ -1809,7 +1945,7 @@
   function showExportResult(res, support) {
     const url = URL.createObjectURL(res.blob);
     const file = new File([res.blob], res.fileName, { type: res.mime });
-    S.result = { url, file };
+    S.result = { url, file, saved: false, downloading: false };
     const v = $('exVideo');
     v.src = url;
     const a = $('exDownload');
@@ -1870,7 +2006,9 @@
     } else if (IS_IOS) {
       addNote('A letöltött videót a Fájlok appban, a Letöltések mappában találod.');
     }
-    (phoneSave ? share : a).focus();
+    if (nextRide() >= 0) addNote('Ha elmentetted, itt indíthatod a következő videót.');
+    offerNext();
+    if ($('exNext').hidden) (phoneSave ? share : a).focus();
   }
 
   function bindExport() {
@@ -1878,10 +2016,14 @@
     setupDialog(dlg);
     setExportState('render');
 
-    $('makeBtn').addEventListener('click', startExport);
+    $('makeBtn').addEventListener('click', () => startExport());
     $('exCancel').addEventListener('click', () => { if (S.abort) S.abort.abort(); });
-    $('exRetry').addEventListener('click', startExport);
-    $('exDownload').addEventListener('click', () => runGuard.stage('edit'));
+    $('exRetry').addEventListener('click', () => startExport());
+    $('exNext').addEventListener('click', startNextRide);
+    $('exDownload').addEventListener('click', () => {
+      if (S.result) S.result.downloading = true;
+      markSaved();
+    });
     $('exNew').addEventListener('click', () => dlg.close());
     $('exClose').addEventListener('click', () => dlg.close());
     $('exErrClose').addEventListener('click', () => dlg.close());
@@ -1889,7 +2031,7 @@
       if (!S.result) return;
       try {
         await navigator.share({ files: [S.result.file], title: S.track ? S.track.name : 'Túra 3D' });
-        runGuard.stage('edit');
+        markSaved();
       } catch (err) {
         if (!err || err.name !== 'AbortError') toast('A megosztás nem sikerült. Töltsd le a videót, és onnan oszd meg.', 'error');
       }
@@ -1947,6 +2089,7 @@
   function bindDragDrop() {
     const overlay = $('dropOverlay');
     let depth = 0;
+    const busy = () => S.exporting || $('exportDlg').open; // a finished video may still be waiting to be saved
     const hasFiles = (e) => !!e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1;
     const hide = () => {
       depth = 0;
@@ -1954,7 +2097,7 @@
       $('drop').classList.remove('is-over');
     };
     window.addEventListener('dragenter', (e) => {
-      if (!hasFiles(e) || S.exporting) return;
+      if (!hasFiles(e) || busy()) return;
       e.preventDefault();
       depth += 1;
       overlay.hidden = false;
@@ -1963,7 +2106,7 @@
     window.addEventListener('dragover', (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = S.exporting ? 'none' : 'copy';
+      e.dataTransfer.dropEffect = busy() ? 'none' : 'copy';
     });
     window.addEventListener('dragleave', (e) => {
       if (!hasFiles(e)) return;
@@ -1974,7 +2117,7 @@
       if (!hasFiles(e)) return;
       e.preventDefault();
       hide();
-      if (S.exporting) return;
+      if (busy()) return;
       const files = e.dataTransfer.files;
       if (files && files.length) loadFiles(files);
     });
@@ -2007,25 +2150,15 @@
       toast('A ?src= csak webszerverről megnyitva működik.', 'error');
       return false;
     }
-    const token = ++S.loadToken;
-    setBusy('Fájl letöltése…');
     const url = new URL(src, location.href);
     const name = decodeURIComponent(url.pathname.split('/').pop() || '') || 'utvonal.gpx';
-    fetch(url.href)
-      .then((r) => {
-        if (!r.ok) throw new T3.UserError(`Nem sikerült letölteni a fájlt (${r.status}).`);
-        return r.arrayBuffer();
-      })
-      .then((buf) => {
-        if (token !== S.loadToken) return null;
-        return loadBytesInner(name, new Uint8Array(buf), token);
-      })
-      .catch((err) => {
-        if (token !== S.loadToken) return;
-        runGuard.clear();
-        setBusy(null);
-        showLoadError(err);
-      });
+    loading(async (token) => {
+      setBusy('Fájl letöltése…');
+      const res = await fetch(url.href);
+      if (!res.ok) throw new T3.UserError(`Nem sikerült letölteni a fájlt (${res.status}).`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (token === S.loadToken) await openFiles([{ name, bytes }], token);
+    });
     return true;
   }
 
@@ -2097,6 +2230,7 @@
   T3.ui = {
     toast,
     loadFile,
+    loadFiles,
     loadBytes,
     loadSample,
     play: () => setPlaying(true),
