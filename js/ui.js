@@ -1698,18 +1698,30 @@
       });
     }
     const save = () => T3.store.set(KEY, note);
+    const lockName = (id) => 't3-run-' + id;
+    async function alive(id) {
+      if (!navigator.locks || !navigator.locks.query) return false;
+      try { return ((await navigator.locks.query()).held || []).some((l) => l.name === lockName(id)); } catch (_) { return false; }
+    }
+    /** Deletes the kept files if they belong to run `id` (another tab may have stored its own since). */
+    const dropFiles = (id) => db('readwrite', (st) => {
+      const rq = st.get('files');
+      rq.onsuccess = () => { if (rq.result && rq.result.id === id) st.delete('files'); };
+      return rq;
+    });
 
     return {
       async start(stage, info) {
         this.clear();
         const id = Math.random().toString(36).slice(2);
         const mine = note = { id, at: Date.now(), stage, pct: 0, name: info.name, light: info.light || 0, edits: info.edits || null, hidden: false, files: false };
-        const rel = await holdLock('t3-run-' + id);
+        const rel = await holdLock(lockName(id));
         if (note !== mine) { if (rel) rel(); return; }
         release = rel;
         save();
         const files = info.files || [];
         if (files.length && files.reduce((a, f) => a + f.bytes.length, 0) < MAX_FILES) {
+          mine.tried = true; // from here on clear() must delete, even if the page leaves before the put is confirmed
           const ok = await db('readwrite', (st) => st.put({ id, files }, 'files'));
           if (note === mine) { note.files = !!ok; save(); }
         }
@@ -1732,31 +1744,29 @@
       },
       clear() {
         if (!note) return;
-        const had = note.files;
+        const { id, tried } = note;
         note = null;
         T3.store.set(KEY, undefined);
         if (release) release();
         release = null;
-        if (had) db('readwrite', (st) => st.delete('files'));
+        if (tried) dropFiles(id);
       },
-      /** The note of a run that was killed, with its files; null when there is none. Forgets it. */
+      /**
+       * At start: the note of a run that was killed, with its files; null when there is none. Forgets both. Also removes
+       * files without a usable note: the delete on pagehide is async and may not finish, and tracks are location data.
+       */
       async takeCrash() {
-        const n = T3.store.get(KEY, null);
-        if (!n || !n.id) return null;
-        if (navigator.locks && navigator.locks.query) {
-          // The dead page's lock may linger for a moment after the reload; one that stays is another, living tab.
-          for (let i = 0; ; i++) {
-            let held = [];
-            try { held = (await navigator.locks.query()).held || []; } catch (_) { /* treat as not held */ }
-            if (!held.some((l) => l.name === 't3-run-' + n.id)) break;
-            if (i >= 6) return null;
-            await new Promise((r) => setTimeout(r, 400));
-          }
+        let n = T3.store.get(KEY, null);
+        if (!n || !n.id) n = null;
+        // The dead page's lock may linger for a moment after the reload; one that stays is another, living tab.
+        for (let i = 0; n && await alive(n.id); i++) {
+          if (i >= 6) n = null;
+          else await new Promise((r) => setTimeout(r, 400));
         }
-        if (note) return null; // the user has already started something new
+        const kept = await db('readonly', (st) => st.get('files'));
+        if (kept && !(note && note.id === kept.id) && !(await alive(kept.id))) dropFiles(kept.id);
+        if (!n || note) return null; // nothing happened, or the user has already started something new
         T3.store.set(KEY, undefined);
-        const kept = n.files ? await db('readonly', (st) => st.get('files')) : null;
-        db('readwrite', (st) => st.delete('files'));
         if (Date.now() - n.at > MAX_AGE) return null;
         n.src = kept && kept.id === n.id ? kept.files : null;
         return n;
