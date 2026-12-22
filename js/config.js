@@ -1,6 +1,6 @@
 /* Túra 3D — js/config.js: deployment settings (loaded before every other script).
  *
- * esriKey (kabai.maps.arcgis.com, item "Tura 3D web", expires 2027-12-18; referrers klxv.github.io + localhost:8765): an ArcGIS Location Platform API key (Esri World Imagery + place labels).
+ * esriKey (kabai.maps.arcgis.com, item "Tura 3D web", expires 2027-12-18; referrers klxv.github.io + tura3d.lofo.ro + localhost:8765): an ArcGIS Location Platform API key (Esri World Imagery + place labels).
  *   This key is PUBLIC by design (every visitor's browser sends it): create it with only the
  *   "Basemaps → Static basemap tiles" privilege, restrict it to the site's HTTPS address
  *   (referrer), keep pay-as-you-go OFF (then the free 2 million tiles/month cannot cost money),
