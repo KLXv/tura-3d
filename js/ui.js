@@ -59,7 +59,6 @@
     ['dist', 'Megtett táv'],
     ['speed', 'Sebesség'],
     ['ele', 'Magasság'],
-    ['stops', 'Megállók jelzése'],
     ['place', 'Helynevek a szép pontoknál'],
     ['profile', 'Magassági görbe'],
     ['summary', 'Összegzés a végén'],
@@ -106,6 +105,9 @@
     full: null,           // Track of the selection (untrimmed)
     others: [],           // unselected tracks, drawn faintly
     trim: null,           // [d0, d1] metres in `full`, null = whole route
+    stopsOff: [],         // [from, to] (epoch s) of stops switched off one by one; absolute, so trimming keeps them
+    src: null,            // [{ name, bytes }] of the loaded files, to reopen them after a crash (null: sample)
+    light: 0,             // LIGHT index: smaller video after the phone ran out of memory
     defaultTitle: '',
     title: '',
     track: null,          // effective Track (trimmed), what Director/Hud/Exporter see
@@ -378,15 +380,16 @@
       await loadBytesInner(file.name, bytes, token);
     } catch (err) {
       if (token !== S.loadToken) return;
+      runGuard.clear();
       setBusy(null);
       showLoadError(err);
     }
   }
 
   /** Several files at once (e.g. two days of one ride): one route list, by default every file's main ride. */
-  async function loadFiles(files) {
+  async function loadFiles(files, edits) {
     const list = Array.from(files || []).filter(Boolean);
-    if (list.length <= 1) return loadFile(list[0]);
+    if (list.length <= 1 && !edits) return loadFile(list[0]);
     if (S.exporting) return;
     if (list.reduce((a, f) => a + f.size, 0) > MAX_FILE_BYTES) {
       showLoadError(new T3.UserError('Ezek a fájlok együtt túl nagyok (több mint 150 MB).'));
@@ -396,11 +399,13 @@
     $('startError').hidden = true;
     try {
       const parts = [];
+      const src = [];
       for (let i = 0; i < list.length; i++) {
         setBusy(`Fájl beolvasása (${i + 1}/${list.length})…`);
         await nextPaint();
         const bytes = new Uint8Array(await list[i].arrayBuffer());
         if (token !== S.loadToken) return;
+        src.push({ name: list[i].name, bytes });
         try {
           parts.push(await T3.parse(list[i].name, bytes));
         } catch (err) {
@@ -409,9 +414,10 @@
         if (token !== S.loadToken) return;
       }
       const raw = mergeRaw(parts);
-      await openRaw(raw, `${list.length} fájl`, token);
+      await openRaw(raw, list.length > 1 ? `${list.length} fájl` : list[0].name, token, src, edits);
     } catch (err) {
       if (token !== S.loadToken) return;
+      runGuard.clear();
       setBusy(null);
       showLoadError(err);
     }
@@ -445,6 +451,7 @@
       await loadBytesInner(fileName, bytes, token);
     } catch (err) {
       if (token !== S.loadToken) return;
+      runGuard.clear();
       setBusy(null);
       showLoadError(err);
     }
@@ -455,7 +462,7 @@
     await nextPaint();
     const raw = await T3.parse(fileName, bytes);
     if (token !== S.loadToken) return;
-    await openRaw(raw, fileName, token);
+    await openRaw(raw, fileName, token, [{ name: fileName, bytes }]);
   }
 
   async function loadSample() {
@@ -469,17 +476,22 @@
       await openRaw(raw, T3.sample.name, token);
     } catch (err) {
       if (token !== S.loadToken) return;
+      runGuard.clear();
       setBusy(null);
       showLoadError(err);
     }
   }
 
-  async function openRaw(raw, label, token) {
+  async function openRaw(raw, label, token, files, edits) {
     setBusy(raw.tracks.length > 1 ? `Útvonal feldolgozása (${raw.tracks.length} szakasz)…` : 'Útvonal feldolgozása…');
     await nextPaint();
-    const selection = raw.selection && raw.selection.length ? raw.selection : T3.defaultSelection(raw);
+    const picked = edits && edits.selection && edits.selection.length && edits.selection.every((i) => i < raw.tracks.length) ? edits.selection : raw.selection;
+    const selection = picked && picked.length ? picked : T3.defaultSelection(raw);
     delete raw.selection;
     const full = T3.buildTrack(raw, selection);
+    if (token !== S.loadToken) return;
+    // From here on the 3D map starts: if the phone kills the page, the next start explains it.
+    if (IS_MOBILE) await runGuard.start('load', { files, name: label, light: edits ? edits.light : 0 });
     if (token !== S.loadToken) return;
 
     // Commit the new route.
@@ -489,9 +501,12 @@
     S.fileLabel = label;
     S.selection = selection;
     S.full = full;
-    S.trim = null;
+    S.trim = (edits && edits.trim) || null;
+    S.stopsOff = (edits && edits.stopsOff) || [];
+    S.src = files || null;
+    S.light = (edits && edits.light) || 0;
     S.defaultTitle = full.name;
-    S.title = full.name;
+    S.title = (edits && edits.title) || full.name;
     S.track = null;
     S.director = null;
     S.vt = 0;
@@ -513,6 +528,7 @@
     // Let the first view load before playing, so the intro does not run over empty tiles.
     await S.map.settle(6000);
     if (token !== S.loadToken) return;
+    runGuard.stage('edit');
     setBusy(null);
     if (!MQ_REDUCED.matches) setPlaying(true);
   }
@@ -615,6 +631,7 @@
     if (!S.full || !S.map) return;
     if (trackChanged || pendingTrack || !S.track) {
       S.track = effectiveTrack();
+      applyStopsOff();
       S.map.setTrack(S.track, S.others);
       renderRouteInfo();
     }
@@ -1054,19 +1071,24 @@
 
     const labels = $('labelsToggle');
     labels.textContent = '';
-    labels.append(toggleButton('Helynevek a térképen', 'Falvak, hegyek nevei a műholdképen', st.labels, (v) => setSetting('labels', v)));
-    labels.hidden = !T3.imagery.hasLabels; // the name overlay exists only with the Esri key
+    labels.append(toggleButton('Helynevek a térképen', 'Falvak, hegyek, tavak neve magyarul', st.labels, (v) => setSetting('labels', v)));
 
     const show = $('showToggles');
     show.textContent = '';
-    for (const [key, label] of SHOW_LABELS) {
-      show.append(toggleButton(label, null, st.show[key], (v) => {
-        S.settings.show[key] = v;
-        saveSettings();
-        if (S.map) S.map.applySettings(S.settings); // the preview map keeps its own copy (stop dots)
-        scheduleRebuild(false);
-      }));
-    }
+    const setShow = (key, v) => {
+      S.settings.show[key] = v;
+      saveSettings();
+      if (S.map) S.map.applySettings(S.settings); // the preview map keeps its own copy (stop dots)
+      scheduleRebuild(false);
+    };
+    for (const [key, label] of SHOW_LABELS) show.append(toggleButton(label, null, st.show[key], (v) => setShow(key, v)));
+
+    // Stops: one switch for all of them; the list below it has a switch per stop.
+    const syncStops = (on) => { $('stopsPick').hidden = !on; };
+    const stopsAll = $('stopsAll');
+    stopsAll.textContent = '';
+    stopsAll.append(toggleButton('Megállók a videón', 'Fehér pont a térképen, felirat, és rövid megállás.', st.show.stops, (v) => { setShow('stops', v); syncStops(v); }));
+    syncStops(st.show.stops);
 
     const cz = $('camZoomRange');
     cz.value = String(st.camZoom);
@@ -1197,6 +1219,52 @@
     rebuild(true);
   }
 
+  // Stops switched off one by one. Kept as absolute time ranges: trimming builds new stop objects.
+  const stopRange = (st) => { const t = S.track; return [t.t0 / 1000 + t.t[st.a], t.t0 / 1000 + t.t[st.b]]; };
+  const overlaps = (r, q) => r[0] < q[1] && q[0] < r[1];
+
+  function applyStopsOff() {
+    for (const st of S.track.stops) {
+      const r = stopRange(st);
+      st.off = S.stopsOff.some((q) => overlaps(r, q));
+    }
+  }
+
+  function setStopOn(st, on) {
+    const r = stopRange(st);
+    S.stopsOff = S.stopsOff.filter((q) => !overlaps(r, q));
+    if (!on) S.stopsOff.push(r);
+    applyStopsOff();
+    if (S.map) S.map.refreshStops();
+    renderStats();
+    scheduleRebuild(false);
+  }
+
+  function renderStats() {
+    const t = S.track;
+    const f = T3.fmt;
+    const s = t.stats;
+    const rows = [['Táv', f.km(s.distance)]];
+    if (t.timed && s.total != null) rows.push(['Teljes idő', f.dur(s.total)]);
+    if (t.timed && s.moving != null) rows.push(['Mozgásban', f.dur(s.moving)]);
+    if (t.timed && s.avgMoving != null) rows.push(['Átlagsebesség', f.speed(s.avgMoving)]);
+    if (t.ele) {
+      rows.push(['Emelkedés', f.m(s.up)]);
+      rows.push(['Legmagasabb pont', f.m(s.maxEle)]);
+    }
+    if (t.timed) {
+      const on = t.stops.filter((x) => !x.off);
+      rows.push(['Megállók', on.length ? `${on.length} (${f.dur(on.reduce((a, x) => a + x.dur, 0))})` : 'nincs']);
+    }
+    const dl = $('stats');
+    dl.textContent = '';
+    for (const [k, v] of rows) {
+      const row = el('div', 'stat');
+      row.append(el('dt', null, k), el('dd', null, v));
+      dl.append(row);
+    }
+  }
+
   function renderRouteInfo() {
     const t = S.track;
     if (!t) return;
@@ -1213,23 +1281,7 @@
       date.hidden = true;
     }
 
-    const rows = [['Táv', f.km(s.distance)]];
-    if (t.timed && s.total != null) rows.push(['Teljes idő', f.dur(s.total)]);
-    if (t.timed && s.moving != null) rows.push(['Mozgásban', f.dur(s.moving)]);
-    if (t.timed && s.avgMoving != null) rows.push(['Átlagsebesség', f.speed(s.avgMoving)]);
-    if (t.ele) {
-      rows.push(['Emelkedés', f.m(s.up)]);
-      rows.push(['Legmagasabb pont', f.m(s.maxEle)]);
-    }
-    if (t.timed) rows.push(['Megállók', s.stopCount ? `${s.stopCount} (${f.dur(s.stopTime)})` : 'nincs']);
-    const dl = $('stats');
-    dl.textContent = '';
-    for (const [k, v] of rows) {
-      const row = el('div', 'stat');
-      row.append(el('dt', null, k), el('dd', null, v));
-      dl.append(row);
-    }
-
+    renderStats();
     $('eleNote').hidden = t.eleSource !== 'dem';
     $('untimedNote').hidden = t.timed;
     renderStops();
@@ -1261,7 +1313,17 @@
         seekTo(S.director.trackTimeToVideo(t.d[st.a]));
         if (!MQ_DESKTOP.matches) closeSheet();
       });
-      li.append(b);
+      const sw = el('button', 'toggle stop-toggle');
+      sw.type = 'button';
+      sw.append(el('span', 'switch'));
+      const sync = () => {
+        li.classList.toggle('is-off', !!st.off);
+        sw.setAttribute('aria-pressed', String(!st.off));
+        sw.setAttribute('aria-label', `Megálló mutatása: ${when} ${st.name || 'Megálló'}`);
+      };
+      sync();
+      sw.addEventListener('click', () => { setStopOn(st, !!st.off); sync(); });
+      li.append(b, sw);
       list.append(li);
     }
   }
@@ -1443,10 +1505,12 @@
       setExportStatus('Térkép előkészítése…', 0);
     } else if (p.phase === 'finish') {
       setExportStatus('Videó összeállítása…', 100);
+      runGuard.progress(100);
     } else {
       const pct = p.total > 0 ? Math.min(99, Math.floor((p.frame / p.total) * 100)) : 0;
       const eta = p.frame >= 10 ? etaText(p.etaSec) : '';
       setExportStatus(`Videó készül… ${pct} %` + (eta ? ` · ${eta}` : ''), pct);
+      runGuard.progress(pct);
     }
   }
 
@@ -1460,8 +1524,26 @@
     $('exDownload').setAttribute('href', '#');
   }
 
+  // Smaller videos for phones that ran out of memory (S.light): factor on the output size.
+  const LIGHT = [1, 2 / 3, 1 / 2];
+  const currentEdits = () => ({ selection: S.selection, trim: S.trim, title: S.title, stopsOff: S.stopsOff });
+  const lightSize = (v) => Math.round((v * LIGHT[S.light]) / 2) * 2;
+
+  /** Phones: only one 3D map at a time. The preview map is closed for the render and reopened with the dialog. */
+  async function restoreEditorMap() {
+    if (S.map || !S.track || S.exporting) return;
+    try {
+      await enterEditor();
+      rebuild(true);
+      setBusy(null);
+    } catch (err) {
+      setBusy(null);
+      showLoadError(err);
+    }
+  }
+
   async function startExport() {
-    if (S.exporting || !S.director || !S.track) return;
+    if (S.exporting || mapPromise || !S.director || !S.track) return;
     rebuild(false); // flush any pending debounced change so the export matches what is shown
     setPlaying(false);
     closeSheet();
@@ -1469,8 +1551,10 @@
 
     const dlg = $('exportDlg');
     const fmt = currentFormat();
-    const scale = ALLOW_4K ? S.settings.scale : 1;
-    $('exMeta').textContent = `${fmt.name} · ${fmt.w * scale}×${fmt.h * scale} · ${secondsLabel(S.settings.duration)}`;
+    const scale = ALLOW_4K && !S.light ? S.settings.scale : 1;
+    const outW = lightSize(fmt.w);
+    const outH = lightSize(fmt.h);
+    $('exMeta').textContent = `${fmt.name} · ${outW * scale}×${outH * scale} · ${secondsLabel(S.settings.duration)}`;
     $('exBgWarn').hidden = true;
     $('exMobileNote').hidden = !IS_MOBILE;
     sizeExportMedia(fmt);
@@ -1505,6 +1589,15 @@
     thumb.textContent = '';
 
     S.abort = new AbortController();
+    if (IS_MOBILE) {
+      await runGuard.start('render', {
+        files: S.src, name: S.fileLabel, light: S.light,
+        edits: currentEdits(),
+      });
+      exitFree();
+      if (S.map) S.map.destroy();
+      S.map = null;
+    }
     const settings = JSON.parse(JSON.stringify(S.settings));
     settings.scale = scale;
     try {
@@ -1515,14 +1608,17 @@
         track,
         otherTracks: S.others,
         settings,
-        format: { w: fmt.w, h: fmt.h, id: fmt.id },
+        format: { w: outW, h: outH, id: fmt.id },
+        lowMemory: IS_MOBILE,
         scale,
         container: thumb,
         onProgress: onExportProgress,
         signal: S.abort.signal,
       });
+      runGuard.stage('done'); // the video exists only in memory until it is saved
       showExportResult(res, support);
     } catch (err) {
+      runGuard.stage('edit');
       if (err && err.name === 'AbortError') {
         if (dlg.open) dlg.close();
         toast('A videókészítés leállt.', 'info');
@@ -1536,72 +1632,169 @@
       S.exporting = false;
       S.abort = null;
       thumb.textContent = '';
+      if (!dlg.open) restoreEditorMap(); // cancelled: the dialog is already closed
     }
   }
 
   /**
-   * Cross-tab render lock + crash marker. The lock is a Web Lock: the browser holds it for the life of the render and
-   * drops it on close or crash, also while the rendering tab sits suspended in the background (iOS stops its timers).
-   * Without Web Locks (iOS < 15.4) a localStorage heartbeat stands in. The marker (sessionStorage) survives the reload
-   * iOS does when a tab runs out of memory, so the start screen can say what happened instead of coming back silently.
+   * Cross-tab render lock: a Web Lock, which the browser holds for the life of the render and drops on close or crash,
+   * also while the rendering tab sits suspended in the background. Without Web Locks (iOS < 15.4) nothing is blocked.
    */
-  const exportLock = (() => {
-    const NAME = 't3-export';
-    const KEY = 't3.exportLock';
-    const CRASH = 't3.exportRunning';
-    const me = Math.random().toString(36).slice(2);
-    let unlock = null; // resolves the held Web Lock
-    let beat = 0;
-    const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { return null; } };
-    const write = () => { try { localStorage.setItem(KEY, JSON.stringify({ id: me, at: Date.now() })); } catch (_) { /* private mode */ } };
-    const mark = () => { try { sessionStorage.setItem(CRASH, String(Date.now())); } catch (_) { /* ignore */ } };
-    const viaWebLock = () => new Promise((resolve) => {
-      navigator.locks.request(NAME, { ifAvailable: true }, (lock) => {
-        if (!lock) { resolve(false); return undefined; }
-        resolve(true);
-        return new Promise((r) => { unlock = r; });
-      }).catch(() => resolve(true)); // lock manager unusable: do not block the render
+  function holdLock(name) {
+    return new Promise((resolve) => {
+      if (!navigator.locks || typeof navigator.locks.request !== 'function') { resolve(() => {}); return; }
+      navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(null); return undefined; }
+        return new Promise((release) => resolve(release));
+      }).catch(() => resolve(() => {})); // lock manager unusable: do not block the render
     });
-    return {
-      /** Resolves true when this tab now owns the render slot, false when another tab is rendering. */
-      async take() {
-        let ok;
-        if (navigator.locks && typeof navigator.locks.request === 'function') {
-          ok = await viaWebLock();
-        } else {
-          const l = read();
-          ok = !(l && l.id !== me && Date.now() - l.at < 10000);
-          if (ok) { write(); clearInterval(beat); beat = setInterval(write, 3000); }
-        }
-        if (ok) mark();
-        return ok;
-      },
-      release() {
-        if (unlock) { unlock(); unlock = null; }
-        if (beat) {
-          clearInterval(beat);
-          beat = 0;
-          const l = read();
-          try { if (l && l.id === me) localStorage.removeItem(KEY); } catch (_) { /* ignore */ }
-        }
-        try { sessionStorage.removeItem(CRASH); } catch (_) { /* ignore */ }
-      },
-      /** A deliberate leave (reload, close) is not a crash; an out-of-memory kill fires no pagehide. */
-      leaving() {
-        if (S.exporting) this.release();
-      },
-      /** True once after a reload that interrupted a render (then forgotten). */
-      crashed() {
+  }
+  const exportLock = {
+    _release: null,
+    /** False when another tab is rendering. */
+    async take() {
+      this._release = await holdLock('t3-export');
+      return !!this._release;
+    },
+    release() {
+      if (this._release) this._release();
+      this._release = null;
+    },
+  };
+
+  /**
+   * Crash guard (phones). When the page runs out of memory the phone reloads it without any event, so before each risky
+   * step (opening the map, editing, rendering, holding the finished video) a note goes to localStorage and the loaded files to
+   * IndexedDB (on this device only). Both are deleted when the step ends or the user leaves. A note found at start whose
+   * tab no longer lives means the page was killed: crashPage() explains it and offers a lighter retry.
+   */
+  const runGuard = (() => {
+    const KEY = 'crashNote';
+    const MAX_AGE = 12 * 3600e3;
+    const MAX_FILES = 30e6;
+    let note = null;
+    let release = null;
+
+    let queue = Promise.resolve(); // one after the other: a late delete must not hit the next run's files
+    const db = (mode, work) => (queue = queue.then(() => dbRun(mode, work)));
+
+    function dbRun(mode, work) {
+      return new Promise((resolve) => {
+        const done = (v) => resolve(v === undefined ? null : v);
+        setTimeout(done, 2000); // storage may be blocked or stuck: never hold up the app
         try {
-          const v = sessionStorage.getItem(CRASH);
-          sessionStorage.removeItem(CRASH);
-          return !!v;
-        } catch (_) {
-          return false;
+          const open = indexedDB.open('t3', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('run');
+          open.onerror = () => done();
+          open.onsuccess = () => {
+            try {
+              const tx = open.result.transaction('run', mode);
+              const rq = work(tx.objectStore('run'));
+              tx.oncomplete = () => { open.result.close(); done(rq.result); };
+              tx.onerror = tx.onabort = () => { open.result.close(); done(); };
+            } catch (_) { done(); }
+          };
+        } catch (_) { done(); }
+      });
+    }
+    const save = () => T3.store.set(KEY, note);
+
+    return {
+      async start(stage, info) {
+        this.clear();
+        const id = Math.random().toString(36).slice(2);
+        const mine = note = { id, at: Date.now(), stage, pct: 0, name: info.name, light: info.light || 0, edits: info.edits || null, hidden: false, files: false };
+        const rel = await holdLock('t3-run-' + id);
+        if (note !== mine) { if (rel) rel(); return; }
+        release = rel;
+        save();
+        const files = info.files || [];
+        if (files.length && files.reduce((a, f) => a + f.bytes.length, 0) < MAX_FILES) {
+          const ok = await db('readwrite', (st) => st.put({ id, files }, 'files'));
+          if (note === mine) { note.files = !!ok; save(); }
         }
+      },
+      progress(pct) {
+        if (!note || pct < note.pct + 5 && pct !== 100 || pct === note.pct) return;
+        note.pct = pct;
+        save();
+      },
+      stage(stage) {
+        if (!note) return;
+        note.stage = stage;
+        save();
+      },
+      visibility() {
+        if (!note) return;
+        note.hidden = document.hidden;
+        if (note.stage === 'edit') note.edits = currentEdits();
+        save();
+      },
+      clear() {
+        if (!note) return;
+        const had = note.files;
+        note = null;
+        T3.store.set(KEY, undefined);
+        if (release) release();
+        release = null;
+        if (had) db('readwrite', (st) => st.delete('files'));
+      },
+      /** The note of a run that was killed, with its files; null when there is none. Forgets it. */
+      async takeCrash() {
+        const n = T3.store.get(KEY, null);
+        if (!n || !n.id) return null;
+        if (navigator.locks && navigator.locks.query) {
+          // The dead page's lock may linger for a moment after the reload; one that stays is another, living tab.
+          for (let i = 0; ; i++) {
+            let held = [];
+            try { held = (await navigator.locks.query()).held || []; } catch (_) { /* treat as not held */ }
+            if (!held.some((l) => l.name === 't3-run-' + n.id)) break;
+            if (i >= 6) return null;
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+        if (note) return null; // the user has already started something new
+        T3.store.set(KEY, undefined);
+        const kept = n.files ? await db('readonly', (st) => st.get('files')) : null;
+        db('readwrite', (st) => st.delete('files'));
+        if (Date.now() - n.at > MAX_AGE) return null;
+        n.src = kept && kept.id === n.id ? kept.files : null;
+        return n;
       },
     };
   })();
+
+  /** Tells what happened after the phone killed the page, and offers to go on with a smaller video. */
+  function crashPage(n) {
+    const dlg = $('crashDlg');
+    const next = Math.min((n.light || 0) + 1, LIGHT.length - 1);
+    const atEnd = (n.light || 0) >= LIGHT.length - 1;
+    const idle = n.stage === 'edit'; // nothing was running: phones drop background pages
+    $('crashTitle').textContent = idle ? 'Folytatod a túrát?' : n.stage === 'load' ? 'Félbeszakadt a megnyitás' : 'Félbeszakadt a videó';
+    const what = idle ? 'A telefon közben bezárta ezt az oldalt, de a túrád megvan.' : n.stage === 'load' ? 'A túra megnyitása közben a telefon újraindította az oldalt.'
+      : n.stage === 'done' ? 'A videó elkészült, de mielőtt elmentetted volna, a telefon újraindította az oldalt.'
+        : `A videó ${n.pct} %-nál járt, amikor a telefon újraindította az oldalt.`;
+    $('crashWhat').textContent = what;
+    $('crashFile').textContent = n.name || '';
+    $('crashTips').hidden = idle;
+    $('crashWhy').textContent = idle ? 'Ez akkor szokott előfordulni, ha hosszabb időre másik appra váltasz.' : n.hidden
+      ? 'Valószínűleg azért, mert közben másik appra váltottál, vagy elsötétült a képernyő. Ilyenkor a telefon leállítja a háttérben futó oldalt.'
+      : 'Valószínűleg elfogyott a memóriája: a 3D térkép és a videó együtt sokat kér. Nem te rontottál el semmit.';
+    $('crashTipLast').hidden = !atEnd;
+    const retry = $('crashRetry');
+    retry.hidden = !n.src;
+    $('crashNoFile').hidden = !!n.src;
+    retry.lastChild.textContent = idle ? 'Folytatás' : n.stage === 'load' ? 'Megnyitás újra' : n.hidden ? 'Újra' : 'Újra, könnyebb módban';
+    retry.onclick = async () => {
+      dlg.close();
+      const light = n.hidden || idle || n.stage === 'load' ? n.light || 0 : next;
+      const files = n.src.map((f) => new File([f.bytes], f.name));
+      await loadFiles(files, Object.assign({}, n.edits, { light }));
+      if (!idle && n.stage !== 'load' && S.src && S.director) startExport();
+    };
+    openDialog(dlg, $('pickBtn'));
+    (retry.hidden ? $('crashClose') : retry).focus();
+  }
 
   function showExportResult(res, support) {
     const url = URL.createObjectURL(res.blob);
@@ -1678,6 +1871,7 @@
     $('makeBtn').addEventListener('click', startExport);
     $('exCancel').addEventListener('click', () => { if (S.abort) S.abort.abort(); });
     $('exRetry').addEventListener('click', startExport);
+    $('exDownload').addEventListener('click', () => runGuard.stage('edit'));
     $('exNew').addEventListener('click', () => dlg.close());
     $('exClose').addEventListener('click', () => dlg.close());
     $('exErrClose').addEventListener('click', () => dlg.close());
@@ -1685,6 +1879,7 @@
       if (!S.result) return;
       try {
         await navigator.share({ files: [S.result.file], title: S.track ? S.track.name : 'Túra 3D' });
+        runGuard.stage('edit');
       } catch (err) {
         if (!err || err.name !== 'AbortError') toast('A megosztás nem sikerült. Töltsd le a videót, és onnan oszd meg.', 'error');
       }
@@ -1695,7 +1890,9 @@
     dlg.addEventListener('close', () => {
       // A forced close (browsers allow it on repeated Escape) is treated as cancel.
       if (S.exporting && S.abort) S.abort.abort();
+      if (!S.exporting) runGuard.stage('edit');
       releaseResult();
+      restoreEditorMap();
       $('exRetry').hidden = false;
     });
 
@@ -1815,6 +2012,7 @@
       })
       .catch((err) => {
         if (token !== S.loadToken) return;
+        runGuard.clear();
         setBusy(null);
         showLoadError(err);
       });
@@ -1826,7 +2024,6 @@
   // ---------------------------------------------------------------------------------------------
   // Esri key stopped working (expired / monthly quota): maps already switched to the free layer.
   T3.bus.on('imagery', () => {
-    $('labelsToggle').hidden = !T3.imagery.hasLabels;
     if (bg) $('bgAttrib').textContent = T3.ATTRIBUTION.sat;
     toast('A részletes műholdkép most nem érhető el, ezért egy szabad, kevésbé éles műholdképre váltottunk.', 'info');
     requestRender();
@@ -1845,14 +2042,12 @@
     bindTrimHandle($('trimA'), 0);
     bindTrimHandle($('trimB'), 1);
     bindSheetDrag();
-    window.addEventListener('pagehide', () => exportLock.leaving());
-    if (exportLock.crashed()) {
-      const p = $('startError');
-      p.textContent = IS_MOBILE
-        ? 'Az előző videó nem készült el: a telefon memóriája elfogyott, ezért újratöltötte az oldalt. Zárd be a többi böngészőlapot, és próbáld újra; ha megint így jár, válassz rövidebb videót.'
-        : 'Az előző videó nem készült el: a böngésző újratöltötte az oldalt. Zárd be a többi lapot, és próbáld újra.';
-      p.hidden = false;
-    }
+    setupDialog($('crashDlg'));
+    $('crashClose').addEventListener('click', () => $('crashDlg').close());
+    // Leaving on purpose (reload, close) is not a crash; a page killed for memory gets no pagehide.
+    window.addEventListener('pagehide', () => runGuard.clear());
+    document.addEventListener('visibilitychange', () => runGuard.visibility());
+    runGuard.takeCrash().then((n) => { if (n && !inEditor()) crashPage(n); });
 
     $('playBtn').addEventListener('click', togglePlay);
     $('followBtn').addEventListener('click', exitFree);

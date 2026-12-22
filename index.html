@@ -70,7 +70,7 @@
     <div id="drop" class="dropzone">
       <svg class="dropzone-icon" aria-hidden="true"><use href="#i-upload"/></svg>
       <p class="dropzone-title">Húzd ide a túrád fájlját</p>
-      <p class="dropzone-sub">GPX, KML vagy KMZ fájl, például a Guru Mapsből, a Stravából vagy a Garminból</p>
+      <p class="dropzone-sub">GPX, KML vagy KMZ fájl, például a Guru Mapsből, a Stravából vagy a Garminból. Egyszerre többet is kiválaszthatsz: egy videó lesz belőlük.</p>
       <button id="pickBtn" type="button" class="btn btn-primary btn-lg"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Fájl kiválasztása</button>
     </div>
 
@@ -218,8 +218,11 @@
 
       <section id="stopsSec" class="sec" aria-labelledby="secStops" hidden>
         <h3 id="secStops">Megállók</h3>
-        <p class="muted small">Koppints egy megállóra, és odaugrik az előnézet.</p>
-        <ul id="stopList" class="stop-list"></ul>
+        <div id="stopsAll"></div>
+        <div id="stopsPick">
+          <p class="muted small">A kapcsolóval egyenként is kiveheted őket. A megállóra koppintva odaugrik az előnézet.</p>
+          <ul id="stopList" class="stop-list"></ul>
+        </div>
       </section>
 
       <section class="sec">
@@ -301,6 +304,27 @@
   </div>
 </dialog>
 
+<!-- The phone killed the page during a render: say so, offer a lighter retry -->
+<dialog id="crashDlg" class="dlg" aria-labelledby="crashTitle">
+  <div class="dlg-head"><h2 id="crashTitle">Félbeszakadt a videó</h2></div>
+  <div class="ex-body">
+    <p class="note note-err"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span id="crashWhat"></span></p>
+    <p id="crashFile" class="ex-file-name"></p>
+    <p id="crashWhy"></p>
+    <ul id="crashTips" class="crash-tips">
+      <li>Zárd be a többi böngészőlapot és appot.</li>
+      <li>Amíg készül, hagyd ezt a lapot elöl, ne válts másik appra.</li>
+      <li>Rövidebb videó könnyebben elkészül.</li>
+      <li id="crashTipLast" hidden>Ha így sem megy, ennek a telefonnak kevés a memóriája: számítógépen el fog készülni.</li>
+    </ul>
+    <p id="crashNoFile" class="muted" hidden>A folytatáshoz nyisd meg újra a túra fájlját.</p>
+  </div>
+  <div class="dlg-actions">
+    <button id="crashClose" type="button" class="btn btn-quiet">Bezárás</button>
+    <button id="crashRetry" type="button" class="btn btn-primary"><svg class="ic" aria-hidden="true"><use href="#i-restart"/></svg>Újra</button>
+  </div>
+</dialog>
+
 <!-- About / licences -->
 <dialog id="aboutDlg" class="dlg dlg-about" aria-labelledby="aboutTitle">
   <div class="dlg-head">
@@ -316,7 +340,8 @@
       <span class="muted">Hibát találtál, vagy ötleted van? Írj nekünk bátran.</span></p>
     <h3>Térkép és domborzat</h3>
     <ul>
-      <li>Részletes műholdkép és helynevek: Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> (Esri, Vantor, Earthstar Geographics, GIS User Community; feliratok: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap-közreműködők)</li>
+      <li>Részletes műholdkép: Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> (Esri, Vantor, Earthstar Geographics, GIS User Community)</li>
+      <li>Helynevek: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © OpenMapTiles, adatok: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-közreműködők</a></li>
       <li>Szabad műholdkép (ha a részletes nem érhető el): <a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless 2016</a>, EOX IT Services GmbH, CC BY 4.0 (módosított Copernicus Sentinel-adatok, 2016)</li>
       <li>Turistatérkép: Térképadatok © OpenStreetMap-közreműködők, SRTM · Stílus: © OpenTopoMap (CC-BY-SA)</li>
       <li>Domborzat: Mapzen Terrain Tiles az AWS-en — USGS (3DEP, SRTM, GMTED2010), EU-DEM (Copernicus, az Európai Unió finanszírozásával), NOAA ETOPO1 és további nemzeti források</li>

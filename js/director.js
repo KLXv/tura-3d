@@ -58,7 +58,7 @@
     ramp: 1.2,                  // smoothstep speed ramp at both body ends
     gapCap: 30,                 // raw seconds a non-stop time gap may take (compressStops)
     longBreak: 6 * 3600,        // s: a segment break this long is compressed time, always capped
-    stopVideo: 1.2, stopBudget: 0.3,
+    stopVideo: 1.2, stopBudget: 0.3, stopOff: 0.15,
     pxPerSec: 200, zoomMin: 12.3, zoomMax: 16.2,
     speedWindow: 5, zoomTau: 3, bearTau: 2, maxTurn: 25,
     behind: 40, lookSec: 4, lookMin: 150, lookMax: 1500,
@@ -215,13 +215,14 @@
       this.stopOf = new Int32Array(n).fill(-1);        // stop index for step i → i+1
       this.stops = [];
       if (!this.timed || !Array.isArray(tr.stops)) return;
+      const hidden = !!(this.settings.show && this.settings.show.stops === false);
       for (const st of tr.stops) {
         const a = clamp(Math.floor(st.a), 0, n - 1), b = clamp(Math.floor(st.b), 0, n - 1);
         if (b <= a) continue;
         const j = this.stops.length;
         let lat = st.lat, lon = st.lon;
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) { lat = tr.lat[a]; lon = tr.lon[a]; }
-        this.stops.push({ a, b, dur: st.dur, name: (st.name && String(st.name).trim()) || null, lat, lon, raw: tr.t[b] - tr.t[a] });
+        this.stops.push({ a, b, dur: st.dur, name: (st.name && String(st.name).trim()) || null, lat, lon, raw: tr.t[b] - tr.t[a], off: hidden || !!st.off });
         for (let k = a; k < b; k++) this.stopOf[k] = j;
       }
     }
@@ -266,7 +267,8 @@
       if (useStops) {
         const totalRaw = Math.max(1e-9, t[n - 1] - t[0]);
         for (let j = 0; j < this.stops.length; j++) {
-          sv[j] = Math.min(BODY.stopVideo, (this.B * this.stops[j].raw) / totalRaw);
+          // A switched-off stop is still skipped over in time, but the dot passes without pausing.
+          sv[j] = Math.min(this.stops[j].off ? BODY.stopOff : BODY.stopVideo, (this.B * this.stops[j].raw) / totalRaw);
           sumS += sv[j];
         }
         const cap = BODY.stopBudget * this.W;
@@ -391,10 +393,10 @@
         cands.push({ kind: 'wpt', i: w.i, name: w.name, ele: tr.ele ? tr.ele[w.i] : null });
       }
       if (this.stops.length) {
-        let lj = 0;
-        for (let j = 1; j < this.stops.length; j++) if (this.stops[j].dur > this.stops[lj].dur) lj = j;
-        const L = this.stops[lj], mid = (L.a + L.b) >> 1;
-        cands.push({ kind: 'stop', stop: lj, i: mid, name: L.name || 'Leghosszabb megálló', ele: tr.ele ? tr.ele[mid] : null });
+        let lj = -1;
+        for (let j = 0; j < this.stops.length; j++) if (!this.stops[j].off && (lj < 0 || this.stops[j].dur > this.stops[lj].dur)) lj = j;
+        const L = this.stops[lj], mid = L ? (L.a + L.b) >> 1 : 0;
+        if (L) cands.push({ kind: 'stop', stop: lj, i: mid, name: L.name || 'Leghosszabb megálló', ele: tr.ele ? tr.ele[mid] : null });
       }
 
       const spacing = Math.max(HL.spacingFrac * B, HL.spacingMin);
@@ -681,6 +683,7 @@
         const lastEnd = ph.outroStart + TL.outroHold;
         for (let j = 0; j < this.stops.length; j++) {
           const st = this.stops[j];
+          if (st.off) continue;
           const start = this._vtOfV(this.P.V[st.a]) - POP.badgeLead;
           const end = Math.min(lastEnd, Math.max(this._vtOfV(this.P.V[st.b]), start + POP.badgeMin));
           const prev = this._badges[this._badges.length - 1];
@@ -724,7 +727,8 @@
       if (this.timed && Number.isFinite(st.moving)) rows.push(['Mozgásban', fmt.dur(st.moving)]);
       if (tr.ele && Number.isFinite(st.up)) rows.push(['Emelkedés', fmt.m(Math.round(st.up))]);
       if (tr.ele && Number.isFinite(st.maxEle)) rows.push(['Legmagasabb pont', fmt.m(Math.round(st.maxEle))]);
-      if (this.timed && st.stopCount > 0) rows.push(['Megállók', st.stopCount + ' · ' + fmt.dur(st.stopTime || 0)]);
+      const on = this.stops.filter((x) => !x.off);
+      if (this.timed && on.length) rows.push(['Megállók', on.length + ' · ' + fmt.dur(on.reduce((a, x) => a + (x.dur || 0), 0))]);
       this._summaryRows = rows;
       this._distTotal = '/ ' + fmt.km(this.dTot, kmDec);
     }

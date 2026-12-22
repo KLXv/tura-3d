@@ -28,8 +28,9 @@
   // Tile sources
   // Satellite + label sources come from T3.imagery (core.js): Esri with a key, or the free EOX layer.
   const satSource = () => { const p = T3.imagery.spec; return { type: 'raster', tiles: p.sat.tiles, tileSize: p.sat.tileSize, maxzoom: p.sat.maxzoom }; };
-  // Without a label provider the source stays (empty tiles list is invalid), but its layer is never shown.
-  const labelsSource = () => { const l = T3.imagery.spec.labels; return l ? { type: 'raster', tiles: l.tiles, tileSize: l.tileSize, maxzoom: l.maxzoom } : { type: 'raster', tiles: ['data:,'], tileSize: 256, maxzoom: 0 }; };
+  // Place names: OpenStreetMap vector tiles drawn as upright text, Hungarian name first (Esri's label tiles are
+  // pictures: Romanian names only, and they get smeared over the terrain). Source and layers exist only while on.
+  const URL_NAMES = 'https://tiles.openfreemap.org/planet';
   // Tile answers that mean "the key no longer works" (invalid/expired token, quota used up, forbidden).
   const KEY_FAIL_STATUS = [401, 403, 429, 498, 499];
   const URL_TOPO = ['a', 'b', 'c'].map((s) => 'https://' + s + '.tile.opentopomap.org/{z}/{x}/{y}.png');
@@ -414,7 +415,6 @@
       sources: {
         sat: satSource(),
         topo: raster(URL_TOPO, 17, '© OpenStreetMap, SRTM, © OpenTopoMap (CC-BY-SA)'),
-        labels: labelsSource(),
         dem: { type: 'raster-dem', tiles: [URL_DEM], tileSize: 256, maxzoom: 15, encoding: 'terrarium', attribution: 'Mapzen/AWS Terrain Tiles' },
         others: geo(),
         'route-full': geo(),
@@ -439,7 +439,6 @@
         { id: 'background', type: 'background', paint: { 'background-color': '#24302a' } },
         { id: 'sat', type: 'raster', source: 'sat', layout: { visibility: vis(settings.imagery !== 'topo') }, paint: rasterPaint },
         { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: vis(settings.imagery === 'topo') }, paint: rasterPaint },
-        { id: 'labels', type: 'raster', source: 'labels', layout: { visibility: vis(!!settings.labels && T3.imagery.hasLabels) }, paint: rasterPaint },
       ],
     };
   }
@@ -588,6 +587,28 @@
     return { start: Int32Array.from(starts), end: Int32Array.from(ends), fc: { type: 'FeatureCollection', features } };
   }
 
+  /** Settlement, peak and lake names. `name:hu` when OSM has it, else the local name; "A;B" lists keep the first. */
+  function nameLayers(s) {
+    const raw = ['coalesce', ['get', 'name:hu'], ['get', 'name:latin'], ['get', 'name'], ''];
+    const text = ['let', 'n', raw, 'k', ['index-of', ';', raw], ['case', ['>', ['var', 'k'], 0], ['slice', ['var', 'n'], 0, ['var', 'k']], ['var', 'n']]];
+    const layer = (id, sourceLayer, filter, size, color, extra) => ({
+      id, type: 'symbol', source: 'names', 'source-layer': sourceLayer, filter,
+      layout: Object.assign({
+        'text-field': text, 'text-font': LABEL_FONT, 'text-size': size, 'text-max-width': 9, 'text-padding': 6 * s,
+        'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'viewport', 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99],
+      }, extra),
+      paint: { 'text-color': color, 'text-halo-color': 'rgba(0,0,0,0.8)', 'text-halo-width': 2 * s },
+    });
+    const cls = ['get', 'class'];
+    return [
+      layer('names-peak', 'mountain_peak', ['<=', ['coalesce', ['get', 'rank'], 99], 1], 28 * s, '#f3e3b5', { 'text-anchor': 'bottom' }),
+      layer('names-water', 'water_name', ['all', ['==', ['geometry-type'], 'Point'], ['==', cls, 'lake']], 28 * s, '#cfe6ff'),
+      layer('names-place', 'place', ['match', cls, ['city', 'town', 'village', 'hamlet'], true, false],
+        ['match', cls, 'city', 46 * s, 'town', 42 * s, 'village', 35 * s, 29 * s], '#ffffff',
+        { 'symbol-sort-key': ['+', ['match', cls, 'city', 0, 'town', 100, 'village', 200, 300], ['coalesce', ['get', 'rank'], 99]] }),
+    ];
+  }
+
   function pointFC(items) {
     return {
       type: 'FeatureCollection',
@@ -609,6 +630,7 @@
       this._headKey = '';
       this._dotKey = '';
       this._zoomOffset = 0;
+      this._nameOffset = 0;
       this._lastFrame = null;
       this._loaded = false;
       this._interactFns = new Set();
@@ -631,6 +653,7 @@
         zoom: 6,
       };
       if (o.pixelRatio > 0) mapOpts.pixelRatio = o.pixelRatio;
+      if (o.lowMemory) mapOpts.maxTileCacheSize = 16; // off-screen tiles kept per source (default: ~5 screens full)
 
       const webglError = () => new T3.UserError('A térkép nem indult el. A böngészőben ki van kapcsolva a 3D grafika (WebGL)?');
       try {
@@ -660,7 +683,7 @@
           const status = e.error && e.error.status;
           const src = e.sourceId || (e.source && e.source.id);
           // Esri key expired / quota used up: switch every map on the page to the free layer.
-          if (T3.imagery.provider === 'esri' && (src === 'sat' || src === 'labels') && KEY_FAIL_STATUS.includes(status) && ++keyFails >= 3) {
+          if (T3.imagery.provider === 'esri' && src === 'sat' && KEY_FAIL_STATUS.includes(status) && ++keyFails >= 3) {
             T3.imagery.fallback();
           }
         } else console.warn('[T3.MapView]', e && e.error ? e.error : e);
@@ -711,7 +734,23 @@
       for (const layer of dataLayers(this._settings, 1, 0)) if (map.getLayer(layer.id)) map.removeLayer(layer.id);
       this._installImages();
       for (const layer of dataLayers(this._settings, this._sizeScale, this._badgeLift)) map.addLayer(layer);
+      this._syncNames(true);
       this._layersSettings = Object.assign({}, this._settings);
+    }
+
+    /** Adds or removes the place-name source and layers to match settings.labels (`rebuild`: new size scale). */
+    _syncNames(rebuild) {
+      const map = this.map;
+      const on = !!this._settings.labels;
+      const layers = nameLayers(this._sizeScale * Math.pow(2, this._zoomOffset)); // preview: same share of the picture as in the video
+      this._nameOffset = this._zoomOffset;
+      const has = !!map.getLayer(layers[0].id);
+      if (has && (!on || rebuild)) for (const l of layers) map.removeLayer(l.id);
+      if (on) {
+        if (!map.getSource('names')) map.addSource('names', { type: 'vector', url: URL_NAMES });
+        // Above the draped lines, below pins and dot (text between draped layers would cost an extra terrain pass).
+        if (!has || rebuild) for (const l of layers) map.addLayer(l, 'markers');
+      } else if (map.getSource('names')) map.removeSource('names');
     }
 
     // -- data -----------------------------------------------------------------------------------------------------
@@ -737,13 +776,19 @@
       map.getSource('head').setData(EMPTY_FC);
       map.getSource('dot').setData(EMPTY_FC);
       map.getSource('others').setData({ type: 'FeatureCollection', features: this._others.filter((o) => o && o.n > 1).map(multiLine) });
-      map.getSource('stops').setData(pointFC((t.stops || []).map((s) => ({ lon: s.lon, lat: s.lat }))));
+      this.refreshStops();
       map.getSource('wpts').setData(pointFC((t.wpts || []).map((w) => ({ lon: w.lon, lat: w.lat, props: { name: String(w.name || '') } }))));
       const last = t.n - 1;
       map.getSource('markers').setData(pointFC([
         { lon: t.lon[0], lat: t.lat[0], props: { kind: 'start', order: 0 } },
         { lon: t.lon[last], lat: t.lat[last], props: { kind: 'finish', order: 1 } },
       ]));
+    }
+
+    /** Redraws the stop dots; stops the user switched off (`off`) are left out. */
+    refreshStops() {
+      if (!this._loaded || !this._track) return;
+      this.map.getSource('stops').setData(pointFC((this._track.stops || []).filter((s) => !s.off).map((s) => ({ lon: s.lon, lat: s.lat }))));
     }
 
     /** Prefetches DEM tiles around the route (+3 km for camera positions) for the terrain-clearance check. */
@@ -770,7 +815,7 @@
       const vis = (on) => (on ? 'visible' : 'none');
       map.setLayoutProperty('sat', 'visibility', vis(s.imagery !== 'topo'));
       map.setLayoutProperty('topo', 'visibility', vis(s.imagery === 'topo'));
-      map.setLayoutProperty('labels', 'visibility', vis(!!s.labels && T3.imagery.hasLabels));
+      this._syncNames();
       if (s.exaggeration !== this._terrainExag) {
         this._terrainExag = s.exaggeration;
         map.setTerrain({ source: 'dem', exaggeration: s.exaggeration });
@@ -806,6 +851,7 @@
       this._lastFrame = frame;
       this._zoomOffset = (opts && opts.zoomOffset) || 0;
       if (!this._loaded) return;
+      if (this._settings.labels && Math.abs(this._zoomOffset - this._nameOffset) > 0.02) this._syncNames(true); // preview resized
       this._applyCamera(frame.cam, this._zoomOffset);
       if (!this._track) return;
       this._applyTrail(frame);
@@ -1014,20 +1060,17 @@
       if (this.map) this.map.resize();
     }
 
-    /** Replaces the satellite/label sources after T3.imagery changed provider (keeps layer order). */
+    /** Replaces the satellite source after T3.imagery changed provider (keeps layer order). */
     _swapImagery() {
       const map = this.map;
       if (!map || !this._loaded) return;
-      const s = this._settings;
-      for (const [id, make, visible] of [['sat', satSource, s.imagery !== 'topo'], ['labels', labelsSource, !!s.labels && T3.imagery.hasLabels]]) {
-        const layers = map.getStyle().layers;
-        const at = layers.findIndex((l) => l.id === id);
-        const before = at >= 0 && layers[at + 1] ? layers[at + 1].id : undefined;
-        if (map.getLayer(id)) map.removeLayer(id);
-        if (map.getSource(id)) map.removeSource(id);
-        map.addSource(id, make());
-        map.addLayer({ id, type: 'raster', source: id, layout: { visibility: visible ? 'visible' : 'none' }, paint: { 'raster-fade-duration': 0 } }, before);
-      }
+      const layers = map.getStyle().layers;
+      const at = layers.findIndex((l) => l.id === 'sat');
+      const before = at >= 0 && layers[at + 1] ? layers[at + 1].id : undefined;
+      if (map.getLayer('sat')) map.removeLayer('sat');
+      if (map.getSource('sat')) map.removeSource('sat');
+      map.addSource('sat', satSource());
+      map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: this._settings.imagery !== 'topo' ? 'visible' : 'none' }, paint: { 'raster-fade-duration': 0 } }, before);
       map.triggerRepaint();
     }
 

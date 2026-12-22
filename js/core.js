@@ -582,23 +582,17 @@
   const PROVIDERS = {
     esri: {
       sat: { tiles: ['https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=' + encodeURIComponent(ESRI_KEY)], tileSize: 256, maxzoom: 19 },
-      labels: { tiles: ['https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/labels/static/tile/{z}/{y}/{x}?token=' + encodeURIComponent(ESRI_KEY)], tileSize: 512, maxzoom: 19 },
       credit: 'Műholdkép: Powered by Esri · Esri, Vantor, Earthstar Geographics, GIS User Community',
-      labelsCredit: ' · Feliratok: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap',
     },
     eox: {
       sat: { tiles: ['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg'], tileSize: 256, maxzoom: 14 },
-      labels: null,
       credit: 'Műholdkép: EOxCloudless 2016, EOX IT Services GmbH (módosított Copernicus Sentinel-adatok, 2016)',
-      labelsCredit: '',
     },
   };
-  T3.ATTRIBUTION = { sat: '', topo: 'Térkép: © OpenStreetMap-közreműködők, SRTM · Stílus: © OpenTopoMap (CC-BY-SA) · ' + DEM_CREDIT, labels: '' };
+  T3.ATTRIBUTION = { sat: '', topo: 'Térkép: © OpenStreetMap-közreműködők, SRTM · Stílus: © OpenTopoMap (CC-BY-SA) · ' + DEM_CREDIT, labels: ' · Nevek: OpenFreeMap © OpenMapTiles, © OpenStreetMap' };
   T3.imagery = {
     provider: ESRI_KEY ? 'esri' : 'eox',
     get spec() { return PROVIDERS[this.provider]; },
-    /** True when the place-name overlay exists for the current provider. */
-    get hasLabels() { return !!PROVIDERS[this.provider].labels; },
     /** Switch to the free layer (idempotent); listeners on T3.bus 'imagery' rebuild their sources. */
     fallback() {
       if (this.provider === 'eox') return;
@@ -610,7 +604,6 @@
   function syncCredits() {
     const p = PROVIDERS[T3.imagery.provider];
     T3.ATTRIBUTION.sat = p.credit + ' · ' + DEM_CREDIT;
-    T3.ATTRIBUTION.labels = p.labelsCredit;
   }
   syncCredits();
 

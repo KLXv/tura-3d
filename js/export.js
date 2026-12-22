@@ -149,7 +149,7 @@
 
   function bitrateFor(w, h, fps) {
     const px = w * h;
-    const base = px >= 8e6 ? 45e6 : px >= 3.5e6 ? 24e6 : 14e6; // 4K / 1440p-ish / 1080p
+    const base = px >= 8e6 ? 45e6 : px >= 3.5e6 ? 24e6 : px >= 1.4e6 ? 14e6 : 8e6; // 4K / 1440p-ish / 1080p / light mode
     return Math.round(base * Math.max(1, fps / 30) ** 0.6);
   }
 
@@ -353,6 +353,7 @@
         settings,
         sizeScale: Math.min(W, H) / 1080,
         attributionControl: false,
+        lowMemory: !!o.lowMemory,
       });
       await abortable(mv.ready, signal);
       mv.map.getCanvas().addEventListener('webglcontextlost', onLost);
