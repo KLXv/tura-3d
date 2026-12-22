@@ -1541,7 +1541,7 @@
   }
 
   function sizeExportMedia(fmt) {
-    const maxW = Math.min(window.innerWidth - 72, 520);
+    const maxW = Math.min(window.innerWidth - 84, 520);
     const maxH = Math.min(window.innerHeight * 0.44, 460);
     let w = maxW;
     let h = (w * fmt.h) / fmt.w;
